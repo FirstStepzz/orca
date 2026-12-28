@@ -1,4 +1,8 @@
 import { agentChoiceCliApply } from '../../../agent-launch/choices/agent-choice-cli-apply'
+import {
+  isAgentSessionInteractionMode,
+  NAMIWORK_INTERACTION_MODE_CHOICES
+} from '../permissions/agent-session-interaction-mode'
 import type { AgentSessionOptionCatalog } from './agent-session-option-catalog-types'
 
 const NAMIWORK_EFFORT_CHOICES = [
@@ -36,6 +40,24 @@ export const NAMIWORK_SESSION_OPTION_CATALOG: AgentSessionOptionCatalog = {
           }
         ],
         '--effort'
+      )
+    },
+    {
+      id: 'interactionMode',
+      label: 'Mode',
+      category: 'mode',
+      kind: { type: 'select', choices: NAMIWORK_INTERACTION_MODE_CHOICES, defaultValue: 'default' },
+      apply: agentChoiceCliApply(
+        'namiwork',
+        [
+          {
+            kind: 'value',
+            names: ['--mode'],
+            lift: 'separate-and-long-equals',
+            recognizes: isAgentSessionInteractionMode
+          }
+        ],
+        '--mode'
       )
     }
   ]

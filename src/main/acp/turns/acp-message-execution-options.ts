@@ -107,6 +107,19 @@ export async function prepareAcpMessageOptions(
   for (const key of ['interactionMode', 'model', 'thinking', 'effort', 'fastMode'] as const) {
     const value = key === 'effort' ? offeredEffort(session, options.effort) : options[key]
     if (
+      key === 'interactionMode' &&
+      value !== undefined &&
+      session.spec.dialect.requiresInteractionModeWrite &&
+      !session.options.write(key, value)
+    ) {
+      const detail =
+        'this session cannot apply the selected execution mode. Open a new chat to use it'
+      throw withProviderDiagnostic(
+        new AgentSessionOptionRejectedError(detail),
+        providerDiagnostic(detail, 'person')
+      )
+    }
+    if (
       key === 'effort' &&
       value !== undefined &&
       confirmsListedEffortAtSend(session.spec.agent) &&

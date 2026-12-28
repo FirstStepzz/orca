@@ -1069,8 +1069,9 @@ module.exports = {
         to: 'bin/namiwork-acp'
       },
       {
-        from: 'config/scripts/development/launch/namiwork-acp.mjs',
-        to: 'bin/namiwork-acp.mjs'
+        from: 'config/scripts/development/launch',
+        to: 'bin',
+        filter: ['namiwork-acp*.mjs']
       },
       {
         from: 'node_modules/@agent-browser/cli-darwin-${arch}/bin/agent-browser',

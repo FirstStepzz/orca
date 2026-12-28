@@ -1,12 +1,29 @@
 import type { SessionOptionDescriptor } from '../../../native-chat/input/native-chat-session-options'
 import type { StructuredAgentSessionOptionState } from '../structured-agent-session-options'
 
-export type AgentSessionInteractionMode = 'default' | 'plan'
+export const AGENT_SESSION_INTERACTION_MODES = ['default', 'plan', 'standard', 'goal'] as const
+export type AgentSessionInteractionMode = (typeof AGENT_SESSION_INTERACTION_MODES)[number]
+
+export const NAMIWORK_INTERACTION_MODE_CHOICES = [
+  { value: 'default', label: 'Default' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'plan', label: 'Plan' },
+  { value: 'goal', label: 'Goal' }
+]
 
 export function isAgentSessionInteractionMode(
   value: unknown
 ): value is AgentSessionInteractionMode {
-  return value === 'default' || value === 'plan'
+  return AGENT_SESSION_INTERACTION_MODES.some((mode) => mode === value)
+}
+
+export function isAgentSessionInteractionModeForAgent(
+  agent: string,
+  value: unknown
+): value is AgentSessionInteractionMode {
+  return agent === 'namiwork'
+    ? isAgentSessionInteractionMode(value)
+    : value === 'default' || value === 'plan'
 }
 
 export function structuredAgentSessionInteractionDescriptor(
@@ -16,6 +33,7 @@ export function structuredAgentSessionInteractionDescriptor(
     return null
   }
   const tracked = state.record.values.interactionMode
+  const agent = state.record.agent
   return {
     id: 'interactionMode',
     label: 'Mode',
@@ -23,11 +41,16 @@ export function structuredAgentSessionInteractionDescriptor(
     category: 'mode',
     kind: {
       type: 'select',
-      currentValue: isAgentSessionInteractionMode(tracked?.value) ? tracked.value : 'default',
-      choices: [
-        { value: 'default', label: 'Build' },
-        { value: 'plan', label: 'Plan' }
-      ]
+      currentValue: isAgentSessionInteractionModeForAgent(agent, tracked?.value)
+        ? tracked.value
+        : 'default',
+      choices:
+        agent === 'namiwork'
+          ? NAMIWORK_INTERACTION_MODE_CHOICES
+          : [
+              { value: 'default', label: 'Build' },
+              { value: 'plan', label: 'Plan' }
+            ]
     },
     valueSource: state.acceptedInputSources?.interactionMode
       ? (tracked?.source ?? 'dispatched')

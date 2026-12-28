@@ -1,35 +1,27 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import {
-  accessSync,
-  constants,
-  mkdtempSync,
-  readFileSync,
-  rmdirSync,
-  statSync,
-  unlinkSync,
-  writeFileSync
-} from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
+import {
+  createNamiworkEventTranslator,
+  visibleNamiworkFinalAnswer
+} from './namiwork-acp-events.mjs'
+import { isPromptBlock, writePromptImages } from './namiwork-acp-images.mjs'
+import { answerNamiWorkRequest, readNamiWorkRequest } from './namiwork-acp-requests.mjs'
+import { namiworkSessionStore } from './namiwork-acp-sessions.mjs'
 
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.3.0'
+const version = '0.4.0'
 const cancelWaitMs = 6_000
 const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
+const sessionStore = namiworkSessionStore(process.env.ORCA_NAMIWORK_STATE)
 const defaultCli = join(homedir(), '.local', 'bin', 'namiwork')
-const imageExtensions = new Map([
-  ['image/gif', 'gif'],
-  ['image/jpeg', 'jpg'],
-  ['image/png', 'png'],
-  ['image/webp', 'webp']
-])
-const maxImageBytes = 20 * 1024 * 1024
 // These are Nami Work's turn options. Core maps them to the active engine's own levels.
 const effortOptions = [
   { value: 'default', name: 'Default' },
@@ -41,8 +33,11 @@ const effortOptions = [
 ]
 const modeOptions = [
   { value: 'default', name: 'Default' },
-  { value: 'plan', name: 'Plan' }
+  { value: 'standard', name: 'Standard' },
+  { value: 'plan', name: 'Plan' },
+  { value: 'goal', name: 'Goal' }
 ]
+const pendingClientRequests = new Map()
 let connected = true
 
 function findCli() {
@@ -71,13 +66,40 @@ function error(id, code, message) {
   send({ id, error: { code, message } })
 }
 
-function sendAnswer(sessionId, text) {
+function sendUpdate(sessionId, update) {
   send({
     method: 'session/update',
-    params: {
-      sessionId,
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+    params: { sessionId, update }
+  })
+}
+
+function sendAnswer(sessionId, text) {
+  sendUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+}
+
+function askClient(method, params, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const id = randomUUID()
+    const clean = () => {
+      pendingClientRequests.delete(id)
+      signal.removeEventListener('abort', abort)
     }
+    const abort = () => {
+      clean()
+      send({ method: '$/cancel_request', params: { id } })
+      reject(signal.reason)
+    }
+    pendingClientRequests.set(id, (reply) => {
+      clean()
+      if (reply.error) {
+        reject(new Error('Orca could not present the Nami Work request'))
+      } else {
+        resolve(reply.result)
+      }
+    })
+    signal.addEventListener('abort', abort, { once: true })
+    send({ id, method, params })
   })
 }
 
@@ -175,73 +197,6 @@ function setOption(session, configId, value) {
   return true
 }
 
-function visibleFinalAnswer(text) {
-  const opening = '<thinking>'
-  const closing = '</thinking>'
-  let answer = text
-  while (answer.trimStart().startsWith(opening)) {
-    const preface = answer.trimStart()
-    const end = preface.indexOf(closing, opening.length)
-    if (end === -1) {
-      return null
-    }
-    answer = preface.slice(end + closing.length).trimStart()
-  }
-  return answer
-}
-
-function isPromptBlock(block) {
-  if (block?.type === 'text') {
-    return typeof block.text === 'string'
-  }
-  if (block?.type !== 'image' || !imageExtensions.has(block.mimeType)) {
-    return false
-  }
-  const { data } = block
-  return (
-    typeof data === 'string' &&
-    data.length > 0 &&
-    data.length % 4 === 0 &&
-    !/[^A-Za-z0-9+/]/.test(data.replace(/={1,2}$/, '')) &&
-    Buffer.byteLength(data, 'base64') <= maxImageBytes
-  )
-}
-
-function writePromptImages(images) {
-  if (images.length === 0) {
-    return { files: [], cleanup: () => {} }
-  }
-  // Native --file consumes local paths. Keep each explicit attachment out of
-  // the worktree and alive until the native process finishes reading it.
-  const folder = mkdtempSync(join(tmpdir(), 'orca-namiwork-images-'))
-  const files = []
-  const cleanup = () => {
-    for (const file of files) {
-      try {
-        unlinkSync(file)
-      } catch {
-        // The failed write or the native process can leave no file to remove.
-      }
-    }
-    try {
-      rmdirSync(folder)
-    } catch {
-      // The cleanup should not hide the native turn result.
-    }
-  }
-  try {
-    for (const image of images) {
-      const file = join(folder, `image-${files.length + 1}.${imageExtensions.get(image.mimeType)}`)
-      files.push(file)
-      writeFileSync(file, Buffer.from(image.data, 'base64'), { mode: 0o600, flag: 'wx' })
-    }
-    return { files, cleanup }
-  } catch (failure) {
-    cleanup()
-    throw failure
-  }
-}
-
 function cancelNativeRun(turn) {
   if (turn.cancelSent || !turn.runId || !turn.nativeSessionId || turn.terminalReason) {
     return
@@ -261,28 +216,49 @@ function cancelTurn(turn) {
     return
   }
   turn.cancelled = true
+  turn.controller.abort()
   cancelNativeRun(turn)
-  turn.cancelTimer = setTimeout(() => turn.child.kill('SIGTERM'), cancelWaitMs)
-  turn.cancelTimer.unref()
+  if (turn.child) {
+    const child = turn.child
+    turn.cancelTimer = setTimeout(() => child.kill('SIGTERM'), cancelWaitMs)
+    turn.cancelTimer.unref()
+  }
 }
 
-function consumeCliRecord(session, turn, record) {
+function consumeCliRecord(session, turn, attempt, record) {
   if (record?.type === 'result') {
-    turn.exitCode = record.exit_code
+    attempt.exitCode = record.exit_code
     return
   }
   const payload = record?.payload
   if (record?.type === 'res' && record.ok === true) {
-    if (typeof payload?.sessionId === 'string' && typeof payload.runId === 'string') {
+    if (
+      typeof payload?.sessionId === 'string' &&
+      typeof payload.runId === 'string' &&
+      (!session.nativeId || payload.sessionId === session.nativeId)
+    ) {
       turn.nativeSessionId = payload.sessionId
       turn.runId = payload.runId
-      session.nativeId = payload.sessionId
+      if (session.nativeId !== payload.sessionId) {
+        session.nativeId = payload.sessionId
+        try {
+          sessionStore?.write(session.id, session)
+        } catch {
+          turn.resumeSaveFailed = true
+        }
+      }
       if (turn.cancelled) {
         cancelNativeRun(turn)
       }
     }
     return
   }
+
+  const request = readNamiWorkRequest(record)
+  if (request && request.sessionId === turn.nativeSessionId && request.runId === turn.runId) {
+    attempt.pending = request
+  }
+  turn.events.accept(record, turn)
 
   // Nami Work deltas are cumulative snapshots. Only the terminal assistant
   // message has authoritative text, and it can still contain a thinking preface.
@@ -295,7 +271,7 @@ function consumeCliRecord(session, turn, record) {
   turn.terminalReason = payload.terminalReason
   const message = payload.message
   if (message?.role === 'assistant' && Array.isArray(message.content)) {
-    turn.answer = visibleFinalAnswer(
+    attempt.answer = visibleNamiworkFinalAnswer(
       message.content
         .filter((block) => block?.type === 'text' && typeof block.text === 'string')
         .map((block) => block.text)
@@ -304,7 +280,77 @@ function consumeCliRecord(session, turn, record) {
   }
 }
 
-function runPrompt(id, sessionId, session, cli, prompt, instructions, images) {
+function runCliAttempt(args, session, turn) {
+  return new Promise((resolve) => {
+    const attempt = {}
+    const child = spawn(turn.cli, ['chat', ...args], {
+      cwd: turn.cwd,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    turn.child = child
+    child.stderr.resume()
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
+      consumeCliRecord(session, turn, attempt, json(line))
+    })
+    child.once('error', (failure) => {
+      attempt.spawnError = failure.code
+    })
+    child.once('close', (code) => {
+      clearTimeout(turn.cancelTimer)
+      turn.child = undefined
+      resolve({ ...attempt, code })
+    })
+  })
+}
+
+function nativeSessionIsReadable(turn, nativeId) {
+  return new Promise((resolve) => {
+    execFile(
+      turn.cli,
+      ['sessions', 'history', '--limit', '1', '--json', '--', nativeId],
+      { cwd: turn.cwd, signal: turn.controller.signal, timeout: 8000 },
+      (failure, stdout) => resolve(!failure && json(stdout)?.session_id === nativeId)
+    )
+  })
+}
+
+async function finishNativeTurn(args, session, turn) {
+  const answered = new Set()
+  let attempt = await runCliAttempt(args, session, turn)
+  while (!turn.cancelled && (attempt.exitCode === 6 || attempt.code === 6) && attempt.pending) {
+    const { pending } = attempt
+    // Core can emit a pending request before sessions.resolve can find its session.
+    // A reply would fail before submission. Keep that native request available in the desktop.
+    if (
+      answered.has(pending.requestId) ||
+      !(await nativeSessionIsReadable(turn, pending.sessionId))
+    ) {
+      break
+    }
+    let answer
+    try {
+      answer = await answerNamiWorkRequest(pending, session.id, askClient, turn.controller.signal)
+    } catch {
+      // Older hosts may refuse an elicitation. The native task stays available in its desktop app.
+      break
+    }
+    if (answer.status === 'cancelled') {
+      cancelTurn(turn)
+    }
+    if (turn.cancelled || answer.status !== 'answered') {
+      break
+    }
+    answered.add(pending.requestId)
+    turn.terminalReason = undefined
+    attempt = await runCliAttempt([...answer.args, '--json'], session, turn)
+    if (!turn.cancelled && (attempt.code !== 0 || attempt.exitCode !== 0) && !attempt.pending) {
+      return { ...attempt, answerUnconfirmed: true }
+    }
+  }
+  return attempt
+}
+
+async function runPrompt(id, sessionId, session, cli, prompt, instructions, images) {
   const nativeScope = session.nativeId
     ? ['--session', session.nativeId]
     : ['--new', '--workspace', session.cwd]
@@ -313,59 +359,75 @@ function runPrompt(id, sessionId, session, cli, prompt, instructions, images) {
   // Replay explicit choices on --session too. A literal "default" resets a saved CLI preference.
   const options = Object.entries(session.selections).map(([key, value]) => `--${key}=${value}`)
   const { files, cleanup } = writePromptImages(images)
-  let child
-  try {
-    const attachments = files.flatMap((file) => ['--file', file])
-    child = spawn(cli, ['chat', ...nativeScope, ...options, ...attachments, '--json', '--', task], {
-      cwd: session.cwd,
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-  } catch (failure) {
-    cleanup()
-    throw failure
+  const turn = {
+    cli,
+    cwd: session.cwd,
+    controller: new AbortController(),
+    events: createNamiworkEventTranslator((update) => sendUpdate(sessionId, update))
   }
-  const turn = { child, cli, cwd: session.cwd }
   session.turn = turn
-  child.stderr.resume()
-  createInterface({ input: child.stdout, crlfDelay: Infinity }).on('line', (line) => {
-    consumeCliRecord(session, turn, json(line))
-  })
-  child.once('error', (failure) => {
-    turn.spawnError = failure.code
-  })
-  child.once('close', (code) => {
-    cleanup()
-    clearTimeout(turn.cancelTimer)
-    session.turn = undefined
+  try {
+    if (session.needsNativeVerification) {
+      const readable = await nativeSessionIsReadable(turn, session.nativeId)
+      if (turn.cancelled) {
+        result(id, { stopReason: 'cancelled' })
+        return
+      }
+      if (!readable) {
+        error(id, -32603, '当前纳米 Work 账号无法读取原对话，请检查桌面应用和账号后再续聊。')
+        return
+      }
+      // An explicit --session can create an absent id. Only resume a proven existing conversation.
+      session.needsNativeVerification = false
+    }
+    const attachments = files.flatMap((file) => ['--file', file])
+    const args = [...nativeScope, ...options, ...attachments, '--json', '--', task]
+    const { code, exitCode, spawnError, answer, answerUnconfirmed } = await finishNativeTurn(
+      args,
+      session,
+      turn
+    )
+    const completed =
+      !turn.cancelled && code === 0 && exitCode === 0 && turn.terminalReason === 'completed'
+    turn.events.finish({ answer, completed })
     if (turn.cancelled) {
       if (!['cancelled', 'canceled', 'aborted'].includes(turn.terminalReason)) {
         sendAnswer(sessionId, 'Orca 已停止等待。请在纳米 Work 中确认原任务的状态。')
       }
       result(id, { stopReason: 'cancelled' })
-    } else if (turn.exitCode === 6 || code === 6) {
+    } else if (answerUnconfirmed || exitCode === 6 || code === 6) {
       sendAnswer(
         sessionId,
-        '纳米 Work 正在等待补充信息或审批。请到纳米 Work 桌面应用处理这条任务。'
+        answerUnconfirmed
+          ? '未能确认纳米 Work 收到了你的决定。请在纳米 Work 桌面应用查看原任务。'
+          : '这条请求需要在纳米 Work 桌面应用的原任务中继续处理。'
       )
       result(id, { stopReason: 'end_turn' })
-    } else if (turn.spawnError === 'ENOENT') {
+    } else if (spawnError === 'ENOENT') {
       error(id, -32603, '找不到纳米 Work CLI。请确认纳米 Work 的命令行工具已安装。')
-    } else if (turn.spawnError === 'E2BIG') {
+    } else if (spawnError === 'E2BIG') {
       error(id, -32602, '本轮消息超过纳米 Work 命令行可接收的长度。请缩短后重试。')
-    } else if (code !== 0 || turn.exitCode !== 0 || turn.terminalReason !== 'completed') {
+    } else if (!completed) {
       error(id, -32603, '纳米 Work 未完成本轮任务。请确认桌面应用已打开并登录，再查看任务状态。')
-    } else if (turn.answer === null) {
-      error(id, -32603, '纳米 Work 的本轮回复没有完整的可显示正文。请在纳米 Work 查看任务结果。')
-    } else if (!turn.answer?.trim()) {
+    } else if (!answer?.trim()) {
       error(id, -32603, '纳米 Work 已结束本轮，但未返回可显示的文本。请在纳米 Work 查看任务结果。')
     } else {
-      sendAnswer(sessionId, turn.answer)
+      if (turn.resumeSaveFailed) {
+        sendAnswer(
+          sessionId,
+          '\n\n本轮已完成，但无法保存续聊信息。重新打开 Orca 后请在纳米 Work 中继续原任务。'
+        )
+      }
       result(id, { stopReason: 'end_turn' })
     }
-  })
+  } finally {
+    cleanup()
+    clearTimeout(turn.cancelTimer)
+    session.turn = undefined
+  }
 }
 
-async function openSession(params, getModels) {
+async function openSession(params, getModels, resume) {
   const cwd = params?.cwd
   if (
     typeof cwd !== 'string' ||
@@ -374,13 +436,24 @@ async function openSession(params, getModels) {
   ) {
     return null
   }
+  const saved = resume ? sessionStore?.read(params.sessionId, cwd) : null
+  if (resume && !saved) {
+    return { missingSession: true }
+  }
   const models = await getModels()
-  const sessionId = randomUUID()
+  const sessionId = resume ? params.sessionId : randomUUID()
   const session = {
+    id: sessionId,
     cwd,
+    nativeId: saved?.nativeId,
+    needsNativeVerification: Boolean(saved?.nativeId),
     defaultModel: models.defaultId,
     modelOptions: models.options,
     selections: {}
+  }
+  // A retired model still belongs to the saved conversation. Ignore only its stale option.
+  for (const [key, value] of Object.entries(saved?.selections ?? {})) {
+    setOption(session, key, value)
   }
   if (Array.isArray(params.configOptions)) {
     for (const option of params.configOptions) {
@@ -388,6 +461,9 @@ async function openSession(params, getModels) {
         return { invalidOption: true }
       }
     }
+  }
+  if (!resume) {
+    sessionStore?.write(sessionId, session)
   }
   sessions.set(sessionId, session)
   return { sessionId, configOptions: configOptions(session) }
@@ -413,26 +489,39 @@ async function handleMessage(request, cli, instructions, getModels) {
     result(id, {
       protocolVersion: 1,
       agentInfo: { name: 'namiwork', title: '纳米 Work', version },
-      agentCapabilities: { loadSession: false, promptCapabilities: { image: true } },
+      agentCapabilities: {
+        promptCapabilities: { image: true },
+        ...(sessionStore ? { sessionCapabilities: { resume: {} } } : {})
+      },
       authMethods: [],
       // Orca model discovery reads this without opening a native conversation.
       ...(detected.length > 0 ? { _meta: { namiworkModels: detected } } : {})
     })
-  } else if (method === 'session/new') {
-    const opened = await openSession(params, getModels)
-    if (opened?.invalidOption) {
+  } else if (method === 'session/new' || method === 'session/resume') {
+    const resume = method === 'session/resume'
+    const opened = await openSession(params, getModels, resume)
+    if (opened?.missingSession) {
+      error(id, -32002, '找不到这条纳米 Work 对话的续聊记录。')
+    } else if (opened?.invalidOption) {
       error(id, -32602, '纳米 Work 不支持所选的会话选项。')
     } else if (opened) {
-      result(id, opened)
+      result(id, resume ? { configOptions: opened.configOptions } : opened)
     } else {
       error(id, -32602, '纳米 Work 需要一个存在的本地工作目录。')
     }
   } else if (method === 'session/set_config_option') {
     const session = sessions.get(params?.sessionId)
-    if (!session || !setOption(session, params.configId, params.value)) {
+    if (!session) {
       error(id, -32602, '纳米 Work 不支持所选的会话选项。')
     } else {
-      result(id, { configOptions: configOptions(session) })
+      const updated = { ...session, selections: { ...session.selections } }
+      if (!setOption(updated, params.configId, params.value)) {
+        error(id, -32602, '纳米 Work 不支持所选的会话选项。')
+      } else {
+        sessionStore?.write(session.id, updated)
+        session.selections = updated.selections
+        result(id, { configOptions: configOptions(session) })
+      }
     }
   } else if (method === 'session/prompt') {
     const sessionId = params?.sessionId
@@ -448,7 +537,7 @@ async function handleMessage(request, cli, instructions, getModels) {
         .map((block) => block.text)
         .join('\n\n')
       if (prompt.trim()) {
-        runPrompt(
+        await runPrompt(
           id,
           sessionId,
           session,
@@ -481,6 +570,10 @@ if (values.version) {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
   input.on('line', (line) => {
     const request = json(line)
+    if (request?.jsonrpc === '2.0' && request.method === undefined) {
+      pendingClientRequests.get(request.id)?.(request)
+      return
+    }
     if (request?.jsonrpc !== '2.0' || typeof request.method !== 'string') {
       error(request?.id ?? null, -32600, '无效的 ACP 请求。')
       return

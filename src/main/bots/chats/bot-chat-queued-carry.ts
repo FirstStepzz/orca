@@ -5,6 +5,7 @@ import {
   type QueuedMessageRow
 } from '../../native-chat/agent-session-journal/queued-messages/queued-message-table'
 import { QUEUED_MESSAGE_PAUSED_SEND_FAILED } from '../../../shared/agent-session/requests/agent-session-queued-message-wire'
+import { isAgentSessionInteractionModeForAgent } from '../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
 import type { MoveRunChat } from '../../automations/run-history/run-writer'
 import { moveBotRunSends } from '../runs/bot-run-send-follow'
 
@@ -62,7 +63,7 @@ function carriedOptions(
     return card.options
   }
   const { interactionMode } = card.options
-  return interactionMode &&
+  return isAgentSessionInteractionModeForAgent(agent, interactionMode) &&
     host.deps.agents.definition(agent)?.restingOptions.acceptsKey('interactionMode')
     ? { interactionMode }
     : undefined

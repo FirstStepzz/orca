@@ -157,7 +157,13 @@ function SessionOptionPopover(props: {
     (pendingSwitch ? (pendingSwitch.model ?? shownAgentLabel) : null) ??
     nativeChatModelPillLabel(model, say, shownAgentLabel)
   const agentOnly = !knownModel && !pendingSwitch && modelLabel === shownAgentLabel
-  const liveOptionsLabel = nativeChatOptionValuesLabel(options, say)
+  const liveOptionsLabel = nativeChatOptionValuesLabel(
+    options.filter(
+      ({ id, kind }) =>
+        id !== 'interactionMode' || kind.type !== 'select' || kind.currentValue !== 'default'
+    ),
+    say
+  )
   const optionsLabel = harnessSwitch
     ? harnessSwitchOptionsLabel(pendingSwitch, liveOptionsLabel, say)
     : liveOptionsLabel
@@ -377,7 +383,12 @@ function NativeChatSessionOptionPickersInner({
   }
   const model = withPendingValue(reportedModel, pending.get(reportedModel.id) ?? null)
   const options = sortNativeChatSessionOptions(snapshot)
-    .filter((descriptor) => descriptor.id !== 'interactionMode')
+    // Build/Plan already has a composer shortcut. Providers with more modes need the full picker.
+    .filter(
+      (descriptor) =>
+        descriptor.id !== 'interactionMode' ||
+        (descriptor.kind.type === 'select' && descriptor.kind.choices.length > 2)
+    )
     .map((descriptor) => withPendingValue(descriptor, pending.get(descriptor.id) ?? null))
 
   const markPending = (id: string) => (pick: PendingPick | null) =>

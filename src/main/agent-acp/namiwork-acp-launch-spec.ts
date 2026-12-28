@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import { NAMIWORK_ACP_DIALECT } from '../acp/acp-dialects/namiwork-dialect'
 import { hostFolderAccountBinding } from '../acp/launch/acp-account-binding'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { findNamiworkInstallation } from './namiwork-installation'
@@ -30,8 +31,7 @@ export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
     ownPermissionGrantsFullAccess: async () => true,
     providerManagesPermissions: true,
     env: { NAMIWORK_CLI: installation.cli },
-    // The mode sent with a turn is independent of the provider's approval policy.
-    dialect: { interactionModes: { default: 'default', plan: 'plan' } },
+    dialect: NAMIWORK_ACP_DIALECT,
     loginCommand: [],
     account: hostFolderAccountBinding('ORCA_NAMIWORK_STATE', 'namiwork', []),
     installDirectories: () => [],
@@ -54,14 +54,18 @@ export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
           : []
       }
     },
-    // A packaged adapter update can add catalog fields without changing its shell launcher.
-    modelConfigFiles: () => [`${installation.command}.mjs`],
+    // The catalog comes from the adapter modules, which can change independently of the shell launcher.
+    modelConfigFiles: () =>
+      ['.mjs', '-events.mjs', '-requests.mjs', '-sessions.mjs'].map(
+        (suffix) => `${installation.command}${suffix}`
+      ),
     instructions: {
       eachStart: true,
       launch: async ({ file }) => ({ args: ['--instructions-file', await file()] })
     },
     botToolsOff: 'This 纳米 Work bridge uses the desktop app’s own tools.',
     keepsEverySession: true,
+    resumePreference: 'resume',
     transcriptImport: null,
     sessionHistory: {
       rowAgents: [],

@@ -237,8 +237,14 @@ export function reconcileAcpHandshakePermissionChild(input: {
 }
 
 /** Whether Orca answers the agent's permission requests itself under full access. */
-export function acpAnswersRequests(spec: Pick<AcpLaunchSpec, 'permissionModeConfig'>) {
-  return !spec.permissionModeConfig || spec.permissionModeConfig.fullAccessAnswersRequests === true
+export function acpAnswersRequests(
+  spec: Pick<AcpLaunchSpec, 'permissionModeConfig' | 'providerManagesPermissions'>
+) {
+  // A provider-controlled policy already decided this request needs a human answer.
+  return (
+    !spec.providerManagesPermissions &&
+    (!spec.permissionModeConfig || spec.permissionModeConfig.fullAccessAnswersRequests === true)
+  )
 }
 
 /** Resolves the Ask permission config write for a headless text task, or null when not applicable. */

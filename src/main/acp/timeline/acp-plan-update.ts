@@ -41,7 +41,7 @@ function structuredPlanSpec(update: SessionUpdate): StructuredPlanSpec | null {
 export const hasStructuredPlanSteps = (update: SessionUpdate): boolean =>
   (structuredPlanSpec(update)?.steps.length ?? 0) > 0
 
-/** Translate Antigravity ACP `plan`, `plan_update` and `plan_removed` into `update_steps` or tiny clear frames. */
+/** Translate ACP plan snapshots into `update_steps` or compact clear frames. */
 export function translateStructuredAcpPlanUpdate(
   update: SessionUpdate,
   turn: string | undefined,

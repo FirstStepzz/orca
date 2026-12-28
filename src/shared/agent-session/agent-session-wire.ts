@@ -4,6 +4,7 @@ import type { AgentSessionNamingError } from './conversation-naming/agent-sessio
 import type { AgentSessionContextUsage } from './conversation-context/agent-session-context-usage'
 import type { AgentSessionFrameFields } from './view/live-read/agent-session-frame-fields'
 import type { AgentSessionUsageLimitContinue } from './lifecycle/stopping/agent-session-usage-limit-continue-wire'
+import type { AgentSessionInteractionMode } from './options/permissions/agent-session-interaction-mode'
 import type { AgentSessionCurrentWorkFields } from './requests/agent-session-current-work-wire'
 import type {
   AgentSessionBackgroundTask,
@@ -244,7 +245,7 @@ export type AgentSessionStatusSummary = {
   fastMode?: string
   serviceTier?: string
   /** Saved next-turn intent; moves clients' option stamps without a turn or model change. */
-  interactionMode?: 'default' | 'plan'
+  interactionMode?: AgentSessionInteractionMode
   /** Passive next-turn agent pick staged on the record; inherited by non-composer wakes. Absent from older hosts. */
   stagedTargetSelection?: StructuredAgentSessionStagedTargetSelection
   /** The tool the running turn is inside, else the last one it used. Absent unless `status`

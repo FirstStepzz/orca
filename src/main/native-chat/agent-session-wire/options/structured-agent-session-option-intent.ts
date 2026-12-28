@@ -19,7 +19,7 @@ import type {
   AgentSessionTurnContext,
   TurnOutcome
 } from '../operations/structured-agent-session-turns'
-import { isAgentSessionInteractionMode } from '../../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
+import { isAgentSessionInteractionModeForAgent } from '../../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
 import {
   type savedAgentSessionCatalogModels,
   structuredAgentSessionPickReply
@@ -40,7 +40,7 @@ function acceptsOptionPick(
         permissions !== null &&
         (value === 'own' || permissions.modes.some((mode) => mode === value))
     : definition?.restingOptions.acceptsKey(key) === true &&
-        (key !== 'interactionMode' || isAgentSessionInteractionMode(value))
+        (key !== 'interactionMode' || isAgentSessionInteractionModeForAgent(provider, value))
 }
 
 /** A launch that asks for Full access while a team blocks it still starts: it is saved, and runs as Ask. */

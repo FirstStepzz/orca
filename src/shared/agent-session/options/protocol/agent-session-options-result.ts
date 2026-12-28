@@ -9,6 +9,7 @@ import type {
 } from '../../agent-session-wire'
 import type { AgentSessionModelOption } from '../model-catalog/agent-session-model-option'
 import type { AgentSessionCapabilities } from '../../capabilities/agent-session-capabilities'
+import type { AgentSessionInteractionMode } from '../permissions/agent-session-interaction-mode'
 
 export type AgentSessionAcceptedInputSources = Partial<
   Record<
@@ -69,8 +70,8 @@ export type AgentSessionOptionsResult = {
     fastMode?: boolean
     /** Next-turn service tier id where the model lists `serviceTiers`; `default` is standard. */
     serviceTier?: string
-    /** Present only on hosts offering native Build/Plan; display alone is not accepted intent. */
-    interactionMode?: 'default' | 'plan'
+    /** Present when a host offers native execution modes; display alone is not accepted intent. */
+    interactionMode?: AgentSessionInteractionMode
     /** The permission mode a start runs now; absent from a host or agent with no picker. */
     permissionMode?: string
     /** Current startup report or accepted fresh-turn policy: null means reported but not a named Orca mode. */

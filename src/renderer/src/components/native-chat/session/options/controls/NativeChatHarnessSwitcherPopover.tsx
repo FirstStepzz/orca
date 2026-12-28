@@ -33,6 +33,7 @@ import {
 } from '../../../host-access/native-chat-cli-update'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import { HarnessPendingSwitchNotice } from './HarnessPendingSwitchNotice'
+import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
 import {
   NativeChatModelCliUpdatePrompt,
   resolveModelCliUpdatePrompt
@@ -244,6 +245,16 @@ function HarnessSwitcherBody({
   // A pick resolves as a chat, never as the agent's preferred Terminal setup.
   // A live write in flight holds further picks, rail ones too, which it would drop.
   const writing = live.some((row) => pendingIds.has(row.id))
+  // Execution mode is a live-chat choice, so a browsed agent never changes the running chat.
+  const mode =
+    displayedAgent === activeAgent && selectedAgent === activeAgent
+      ? options.find(
+          (row) =>
+            row.id === 'interactionMode' &&
+            row.kind.type === 'select' &&
+            row.kind.choices.length > 2
+        )
+      : undefined
   const pick: AgentLaunchPickerDropdownPick = (
     agent,
     draft,
@@ -340,6 +351,17 @@ function HarnessSwitcherBody({
       onClose={close}
       footer={
         <>
+          {mode ? (
+            <NativeChatSessionOptionRows
+              options={[
+                { ...mode, settable: mode.settable && !writing && !harnessSwitch.switching }
+              ]}
+              pendingIds={pendingIds}
+              shownReason={null}
+              onSet={onSetOption}
+              onAction={onClose}
+            />
+          ) : null}
           <HarnessPendingSwitchNotice harnessSwitch={harnessSwitch} onNotePick={onNotePick} />
           {lockReason ? (
             <div

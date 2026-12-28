@@ -111,12 +111,17 @@ export async function writeAcpSessionOption(
       const apply = (result: { configOptions?: SessionConfigOption[] | null }) => () => {
         assertValidWrittenConfig(options, bound.key, write.configId, result.configOptions)
         options.adoptConfigOptions(result.configOptions)
-        if (options.dialect.requiresModelWrite && bound.key === 'model') {
+        const confirmsModel = options.dialect.requiresModelWrite && bound.key === 'model'
+        const confirmsMode =
+          options.dialect.requiresInteractionModeWrite && bound.key === 'interactionMode'
+        if (confirmsModel || confirmsMode) {
           const opt = result.configOptions?.find(
             (o) => o.type === 'select' && o.id === write.configId
           )
           if (opt?.currentValue !== write.value) {
-            const detail = `the chat's model could not be confirmed as ${write.value}. Pick another model and try again`
+            const detail = confirmsMode
+              ? `the chat's execution mode could not be confirmed as ${write.value}. Pick another mode and try again`
+              : `the chat's model could not be confirmed as ${write.value}. Pick another model and try again`
             throw withProviderDiagnostic(
               new AgentSessionOptionRejectedError(detail),
               providerDiagnostic(detail, 'person')

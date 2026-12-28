@@ -4,6 +4,7 @@ import type {
 } from '../../../../shared/agent-session/options/protocol/agent-session-options-result'
 import { savedEffectiveEffort } from '../../../../shared/agent-session/options/reconciliation/structured-agent-session-effective-effort'
 import type { StructuredAgentDefinition } from '../providers/structured-agent-definition'
+import { isAgentSessionInteractionModeForAgent } from '../../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
 import {
   confirmedCurrentOptions,
   type StructuredAgentSessionLiveOptions,
@@ -55,11 +56,11 @@ export function structuredAgentSessionCurrentOptions({
     fastMode:
       selected.current.fastMode ??
       (model === reported.current.model ? reported.current.fastMode : undefined),
-    // The saved tier as the shared speed rule runs it under the saved model.
     ...(restingRules?.acceptsKey('interactionMode')
       ? {
-          interactionMode:
-            saved.interactionMode === 'plan' ? ('plan' as const) : ('default' as const)
+          interactionMode: isAgentSessionInteractionModeForAgent(agent, saved.interactionMode)
+            ? saved.interactionMode
+            : ('default' as const)
         }
       : {}),
     serviceTier:
