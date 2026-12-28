@@ -1,6 +1,6 @@
 // An agent's sessions are native chats in its home folder; each person it works with has one ongoing
 // Home Chat: the owner's, shared with its direct messages, and one per teammate it is shared with.
-import { opensHostTab } from '../../../shared/bots/access/bot-acts-for'
+import { actsForOwner, opensHostTab } from '../../../shared/bots/access/bot-acts-for'
 import { actsForTabPerson } from '../team-share/teammate-rules'
 import type { BotSessionStart } from './bot-session-start'
 import { randomUUID } from 'node:crypto'
@@ -257,6 +257,14 @@ export async function startBotSession(
   bot: Bot,
   input: BotSessionStart
 ): Promise<string> {
+  if (
+    bot.agent === 'namiwork' &&
+    (input.background ||
+      input.actsFor.listHolder !== undefined ||
+      !actsForOwner(input.actsFor.actsFor))
+  ) {
+    throw new Error('纳米 Work is available in the owner’s local Bot chats.')
+  }
   const sessionId = input.sessionId ?? randomUUID()
   if (input.actsFor) {
     const { botConversationActsFor } = runtime.getOrchestrationDb()

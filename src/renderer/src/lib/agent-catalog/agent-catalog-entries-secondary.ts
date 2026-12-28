@@ -4,6 +4,12 @@ import type { AgentCatalogEntry } from './agent-catalog'
 export function secondaryAgentCatalogEntries(): AgentCatalogEntry[] {
   return [
     {
+      id: 'namiwork',
+      label: '纳米 Work',
+      cmd: 'namiwork tui --new',
+      searchAliases: ['namiwork', 'nami work', '纳米work']
+    },
+    {
       id: 'aider',
       label: translate('auto.lib.agent.catalog.b32627f09b', 'Aider'),
       cmd: 'aider',

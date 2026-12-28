@@ -180,6 +180,10 @@ export function acpStructuredLaunchPart(
       deps.resolveLaunchArgs,
       cwd
     )
+    // Authorization applies to real launches, not the hypothetical argument sets used for audits.
+    if (spec.providerManagesPermissions && !fullAccess) {
+      throw new Error(`${spec.agent} cannot run with this chat's tool restrictions.`)
+    }
     const inherited = deps.inheritedEnv ?? process.env
     const skill = await skillRoots.loadAcpSkillRoots(spec, deps, {
       sessionId: identity.sessionId,

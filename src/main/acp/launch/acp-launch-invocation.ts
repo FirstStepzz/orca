@@ -209,12 +209,13 @@ export async function resolveAcpLaunchUserOverrides(
       kept = 'only'
     }
   }
+  const permissionMode =
+    basis.permissionMode ?? (spec.providerManagesPermissions ? 'own' : undefined)
   const fullAccess =
     allowUserOverrides &&
     !isAgentFullAccessBlocked() &&
-    (basis.permissionMode === 'full-access' ||
-      (basis.permissionMode === 'own' &&
-        (await spec.ownPermissionGrantsFullAccess?.(env)) === true))
+    (permissionMode === 'full-access' ||
+      (permissionMode === 'own' && (await spec.ownPermissionGrantsFullAccess?.(env)) === true))
   return { userArgs, kept, fullAccess, allowUserOverrides }
 }
 

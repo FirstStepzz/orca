@@ -154,6 +154,8 @@ export type AcpLaunchSpec = AcpToolFreeStore & {
   ): string[]
   /** Whether `permissionMode === 'own'` launches with full-access flags per the agent's own config. */
   ownPermissionGrantsFullAccess?(env: Readonly<Record<string, string>>): Promise<boolean>
+  /** This bridge has no per-chat approval mode; its agent owns tool approvals. */
+  providerManagesPermissions?: true
   /** The model (name or id) the agent's own settings start it on, which its ACP server does not
    *  apply to a new session. */
   configuredModel?(
