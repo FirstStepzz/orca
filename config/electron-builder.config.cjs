@@ -1065,6 +1065,14 @@ module.exports = {
         to: 'bin/orca'
       },
       {
+        from: 'resources/darwin/bin/namiwork-acp',
+        to: 'bin/namiwork-acp'
+      },
+      {
+        from: 'config/scripts/development/launch/namiwork-acp.mjs',
+        to: 'bin/namiwork-acp.mjs'
+      },
+      {
         from: 'node_modules/@agent-browser/cli-darwin-${arch}/bin/agent-browser',
         to: 'agent-browser-darwin-${arch}'
       },
@@ -1263,12 +1271,12 @@ function chmodUnixCliLaunchers(resourcesDir, electronPlatformName) {
   if (electronPlatformName === 'win32') {
     return
   }
-  for (const launcherName of ['orca', 'orca-ide']) {
+  for (const launcherName of ['orca', 'orca-ide', 'namiwork-acp']) {
     const launcherPath = join(resourcesDir, 'bin', launcherName)
     if (!existsSync(launcherPath)) {
       continue
     }
-    // Public shell commands need executable extraResources modes despite source/packager drift.
+    // Shell launchers need executable extraResources modes despite source/packager drift.
     chmodSync(launcherPath, 0o755)
   }
 }

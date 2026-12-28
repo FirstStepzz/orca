@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { isNamiworkDistribution } from '../../agent-acp/namiwork-installation'
 import { withUpdaterSpan } from '../../observability/instrumentation'
 import type { UpdateCheckOptions } from '../../../shared/updater/update-status-types'
 import { updaterCodedMessage } from '../../../shared/updater/updater-failure-copy'
@@ -69,7 +70,7 @@ export class UpdateChecks {
       handoff,
       macStaging
     } = this.updater
-    if (!settings.areBackgroundChecksEnabled()) {
+    if (!settings.areBackgroundChecksEnabled() || isNamiworkDistribution()) {
       return false
     }
     if (handoff.isAdmitted) {
@@ -166,6 +167,15 @@ export class UpdateChecks {
     }
     if (!app.isPackaged) {
       status.send({ state: 'not-available', userInitiated: true })
+      return
+    }
+    if (isNamiworkDistribution()) {
+      status.send({
+        state: 'error',
+        message: 'Install a newer local Orca build to update this version of Orca with 纳米 Work.',
+        userInitiated: true,
+        retryable: false
+      })
       return
     }
     const team = settings.teamPolicy()

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+# Use Orca's bundled Node runtime so this works when started from Finder.
+bin_dir=${0%/*}
+unset NODE_OPTIONS NODE_REPL_EXTERNAL_MODULE
+ELECTRON_RUN_AS_NODE=1 exec "$bin_dir/../../MacOS/Orca" "$bin_dir/namiwork-acp.mjs" "$@"
