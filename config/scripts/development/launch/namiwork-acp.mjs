@@ -9,8 +9,9 @@ import { parseArgs } from 'node:util'
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.1.0'
+const version = '0.2.0'
 const cancelWaitMs = 6_000
+const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
 const defaultCli = join(homedir(), '.local', 'bin', 'namiwork')
 let connected = true
@@ -57,6 +58,72 @@ function json(line) {
   } catch {
     return null
   }
+}
+
+function readNativeModels(cli, args) {
+  return new Promise((resolve) => {
+    execFile(
+      cli,
+      ['models', ...args, '--json'],
+      { timeout: modelProbeTimeoutMs },
+      (failure, out) => {
+        resolve(failure ? null : json(out))
+      }
+    )
+  })
+}
+
+async function discoverModels(cli) {
+  const [catalog, cliDefault] = await Promise.all([
+    readNativeModels(cli, ['list', '--agent', 'namiwork']),
+    readNativeModels(cli, ['cli-default'])
+  ])
+  const labels = new Map()
+  for (const row of Array.isArray(catalog?.models) ? catalog.models : []) {
+    if (typeof row?.id === 'string' && row.id.trim() && !row.id.includes('\0')) {
+      const name = typeof row.name === 'string' ? row.name.trim() : ''
+      labels.set(row.id, name || row.id)
+    }
+  }
+  const defaultId = labels.has(cliDefault?.model) ? cliDefault.model : 'default'
+  const detected = [...labels].map(([id, label]) => ({
+    id,
+    label,
+    ...(id === defaultId ? { isDefault: true } : {})
+  }))
+  if (defaultId === 'default' && !labels.has(defaultId)) {
+    labels.set(defaultId, '纳米 Work 默认')
+  }
+  if (detected.length === 0) {
+    labels.set('auto', 'Auto')
+  }
+  return {
+    detected,
+    defaultId,
+    options: [...labels].map(([value, name]) => ({ value, name }))
+  }
+}
+
+function modelConfigOptions(session) {
+  return [
+    {
+      id: 'model',
+      category: 'model',
+      name: 'Model',
+      type: 'select',
+      currentValue: session.model,
+      options: session.modelOptions
+    }
+  ]
+}
+
+function selectModel(session, value) {
+  if (!session.modelOptions.some((option) => option.value === value)) {
+    return false
+  }
+  session.model = value
+  session.selectedModel = value === 'default' ? undefined : value
+  return true
 }
 
 function visibleFinalAnswer(text) {
@@ -142,7 +209,10 @@ function runPrompt(id, sessionId, session, cli, prompt, instructions) {
     : ['--new', '--workspace', session.cwd]
   const task =
     !session.nativeId && instructions ? `${instructions}\n\n【当前任务】\n${prompt}` : prompt
-  const child = spawn(cli, ['chat', ...nativeScope, '--json', '--', task], {
+  // An explicit choice applies on both new and continued turns. Otherwise
+  // leave model selection to the native CLI and its existing defaults.
+  const modelArgs = session.selectedModel ? [`--model=${session.selectedModel}`] : []
+  const child = spawn(cli, ['chat', ...nativeScope, ...modelArgs, '--json', '--', task], {
     cwd: session.cwd,
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -186,7 +256,8 @@ function runPrompt(id, sessionId, session, cli, prompt, instructions) {
   })
 }
 
-function openSession(cwd) {
+async function openSession(params, getModels) {
+  const cwd = params?.cwd
   if (
     typeof cwd !== 'string' ||
     !isAbsolute(cwd) ||
@@ -194,12 +265,21 @@ function openSession(cwd) {
   ) {
     return null
   }
+  const models = await getModels()
   const sessionId = randomUUID()
-  sessions.set(sessionId, { cwd })
-  return sessionId
+  const session = { cwd, model: models.defaultId, modelOptions: models.options }
+  if (Array.isArray(params.configOptions)) {
+    for (const option of params.configOptions) {
+      if (option?.configId === 'model' && (option.type === undefined || option.type === 'select')) {
+        selectModel(session, option.value)
+      }
+    }
+  }
+  sessions.set(sessionId, session)
+  return { sessionId, configOptions: modelConfigOptions(session) }
 }
 
-function handleMessage(request, cli, instructions) {
+async function handleMessage(request, cli, instructions, getModels) {
   const { id, method, params } = request
   if (method === 'session/cancel') {
     const turn = sessions.get(params?.sessionId)?.turn
@@ -215,18 +295,28 @@ function handleMessage(request, cli, instructions) {
     return
   }
   if (method === 'initialize') {
+    const { detected } = await getModels()
     result(id, {
       protocolVersion: 1,
       agentInfo: { name: 'namiwork', title: '纳米 Work', version },
       agentCapabilities: { loadSession: false },
-      authMethods: []
+      authMethods: [],
+      // Orca model discovery reads this without opening a native conversation.
+      ...(detected.length > 0 ? { _meta: { namiworkModels: detected } } : {})
     })
   } else if (method === 'session/new') {
-    const sessionId = openSession(params?.cwd)
-    if (sessionId) {
-      result(id, { sessionId })
+    const opened = await openSession(params, getModels)
+    if (opened) {
+      result(id, opened)
     } else {
       error(id, -32602, '纳米 Work 需要一个存在的本地工作目录。')
+    }
+  } else if (method === 'session/set_config_option') {
+    const session = sessions.get(params?.sessionId)
+    if (!session || params.configId !== 'model' || !selectModel(session, params.value)) {
+      error(id, -32602, '所选模型在当前纳米 Work 会话中不可用。')
+    } else {
+      result(id, { configOptions: modelConfigOptions(session) })
     }
   } else if (method === 'session/prompt') {
     const sessionId = params?.sessionId
@@ -260,6 +350,8 @@ if (values.version) {
   process.stdout.write(`namiwork-acp ${version}\n`)
 } else {
   const cli = findCli()
+  let modelCatalog
+  const getModels = () => (modelCatalog ??= discoverModels(cli))
   const instructions = values['instructions-file']
     ? readFileSync(values['instructions-file'], 'utf8').trim()
     : ''
@@ -270,11 +362,9 @@ if (values.version) {
       error(request?.id ?? null, -32600, '无效的 ACP 请求。')
       return
     }
-    try {
-      handleMessage(request, cli, instructions)
-    } catch {
+    void handleMessage(request, cli, instructions, getModels).catch(() => {
       error(request.id ?? null, -32603, '纳米 Work 适配器处理请求失败。')
-    }
+    })
   })
   input.on('close', () => {
     connected = false
