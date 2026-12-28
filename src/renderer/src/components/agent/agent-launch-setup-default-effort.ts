@@ -38,7 +38,7 @@ function launchEffortDefaultOffered(entry: AgentPickerEntry, draft: AgentPickerD
   )
 }
 
-/** Leads the effort levels with Default, selected once the draft delegates effort to the agent. */
+/** Leads the effort levels with Default when the provider does not offer its own default. */
 export function withLaunchEffortDefault(
   rows: SessionOptionDescriptor[],
   entry: AgentPickerEntry,
@@ -53,7 +53,11 @@ export function withLaunchEffortDefault(
     row.id !== 'effort' ||
     row.kind.type !== 'select' ||
     !row.kind.choices.length ||
-    row.kind.choices.some((choice) => choice.value === 'arguments')
+    row.kind.choices.some(
+      // Nami Work uses the literal default to reset a configured CLI effort for a turn.
+      (choice) =>
+        choice.value === 'arguments' || (entry.agent === 'namiwork' && choice.value === 'default')
+    )
       ? row
       : {
           ...row,

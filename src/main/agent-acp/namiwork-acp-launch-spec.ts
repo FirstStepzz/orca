@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
-import { GENERIC_ACP_DIALECT } from '../acp/acp-dialects/acp-dialect'
 import { hostFolderAccountBinding } from '../acp/launch/acp-account-binding'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { findNamiworkInstallation } from './namiwork-installation'
@@ -10,7 +9,9 @@ const namiworkModelsSchema = lazyZodSchema(() =>
     z.object({
       id: z.string().min(1),
       label: z.string().min(1),
-      isDefault: z.literal(true).optional()
+      isDefault: z.literal(true).optional(),
+      efforts: z.array(z.object({ value: z.string().min(1), label: z.string().min(1) })).optional(),
+      defaultEffort: z.string().min(1).optional()
     })
   )
 )
@@ -29,7 +30,8 @@ export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
     ownPermissionGrantsFullAccess: async () => true,
     providerManagesPermissions: true,
     env: { NAMIWORK_CLI: installation.cli },
-    dialect: GENERIC_ACP_DIALECT,
+    // The mode sent with a turn is independent of the provider's approval policy.
+    dialect: { interactionModes: { default: 'default', plan: 'plan' } },
     loginCommand: [],
     account: hostFolderAccountBinding('ORCA_NAMIWORK_STATE', 'namiwork', []),
     installDirectories: () => [],
@@ -40,15 +42,20 @@ export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
       async read({ _meta }) {
         const listing = namiworkModelsSchema.safeParse(_meta?.namiworkModels)
         return listing.success
-          ? listing.data.map(({ id, label, isDefault }) => ({
+          ? listing.data.map(({ id, label, isDefault, efforts = [], defaultEffort }) => ({
               id,
               label,
               isDefault: isDefault === true,
-              efforts: []
+              efforts,
+              ...(defaultEffort && efforts.some(({ value }) => value === defaultEffort)
+                ? { defaultEffort, declaredDefaultEffort: defaultEffort }
+                : {})
             }))
           : []
       }
     },
+    // A packaged adapter update can add catalog fields without changing its shell launcher.
+    modelConfigFiles: () => [`${installation.command}.mjs`],
     instructions: {
       eachStart: true,
       launch: async ({ file }) => ({ args: ['--instructions-file', await file()] })

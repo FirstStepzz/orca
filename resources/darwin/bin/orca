@@ -109,7 +109,8 @@ function read_packaged_version() {
 	return 1
 }
 
-if [ "${ORCA_DISABLE_BUN_AOT_RUNTIME:-}" != "1" ]; then
+# The version-keyed upstream runtime lacks the local Nami Work agent registry.
+if [ "${ORCA_DISABLE_BUN_AOT_RUNTIME:-}" != "1" ] && [ ! -f "$CONTENTS/Resources/bin/namiwork-acp" ]; then
 	AOT_CANDIDATES=("${ORCA_USER_DATA_PATH:-}")
 	if [ -n "${HOME:-}" ]; then
 		AOT_CANDIDATES+=("$HOME/Library/Application Support/Orca" "$HOME/Library/Application Support/orca")
