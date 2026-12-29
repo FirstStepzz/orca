@@ -11,7 +11,10 @@ import {
   type StructuredAgentCommand,
   type StructuredAgentCommandSettings
 } from '../../native-chat/agent-launch/structured-agent-command-resolution'
-import { isAgentSessionPreSpawnError } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
+import {
+  AgentSessionPreSpawnError,
+  isAgentSessionPreSpawnError
+} from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import {
   copyBesidePinnedMembersAsync,
   resolveInstalledRuntimeReleaseAsync
@@ -33,6 +36,17 @@ import type {
   AcpHostBackendSettings,
   AcpLaunchSpec
 } from './acp-launch-contract'
+
+/** Missing companion tools must give the same refusal in the picker and at launch. */
+export async function resolveAcpCompanionEnv(spec: AcpLaunchSpec): Promise<Record<string, string>> {
+  const env = await spec.resolveEnv?.()
+  if (!env) {
+    throw new AgentSessionPreSpawnError(`${spec.agent} or its companion CLI is missing`, {
+      reason: 'cliMissing'
+    })
+  }
+  return env
+}
 
 const withCommandSettingArgs = (spec: AcpLaunchSpec, resolved: StructuredAgentCommand) =>
   spec.commandSettingArgs

@@ -4,7 +4,7 @@ import type {
 } from '../../../../shared/agent-session/options/protocol/agent-session-options-result'
 import { savedEffectiveEffort } from '../../../../shared/agent-session/options/reconciliation/structured-agent-session-effective-effort'
 import type { StructuredAgentDefinition } from '../providers/structured-agent-definition'
-import { isAgentSessionInteractionModeForAgent } from '../../../../shared/agent-session/options/permissions/agent-session-interaction-mode'
+import { isAgentSessionInteractionModeForAgent } from '#shared/agent-session/options/permissions/agent-session-interaction-mode'
 import {
   confirmedCurrentOptions,
   type StructuredAgentSessionLiveOptions,

@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
+import { lazyZodSchema } from '#shared/schema/lazy-zod-schema'
 import { NAMIWORK_ACP_DIALECT } from '../acp/acp-dialects/namiwork-dialect'
 import { hostFolderAccountBinding } from '../acp/launch/acp-account-binding'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
-import { findNamiworkInstallation } from './namiwork-installation'
+import { namiworkAdapterPath, namiworkLaunchEnv } from './namiwork-installation'
 
 const namiworkModelsSchema = lazyZodSchema(() =>
   z.array(
@@ -18,19 +18,20 @@ const namiworkModelsSchema = lazyZodSchema(() =>
 )
 
 export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
-  const installation = findNamiworkInstallation()
-  if (!installation) {
+  const command = namiworkAdapterPath()
+  if (!command) {
     return null
   }
 
   return {
     agent: 'namiwork',
-    command: installation.command,
+    command,
     ignoreAgentCommandSetting: true,
     args: () => [],
     ownPermissionGrantsFullAccess: async () => true,
     providerManagesPermissions: true,
-    env: { NAMIWORK_CLI: installation.cli },
+    env: {},
+    resolveEnv: () => namiworkLaunchEnv(command),
     dialect: NAMIWORK_ACP_DIALECT,
     loginCommand: [],
     account: hostFolderAccountBinding('ORCA_NAMIWORK_STATE', 'namiwork', []),
@@ -57,7 +58,7 @@ export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
     // The catalog comes from the adapter modules, which can change independently of the shell launcher.
     modelConfigFiles: () =>
       ['.mjs', '-events.mjs', '-requests.mjs', '-sessions.mjs'].map(
-        (suffix) => `${installation.command}${suffix}`
+        (suffix) => `${command}${suffix}`
       ),
     instructions: {
       eachStart: true,

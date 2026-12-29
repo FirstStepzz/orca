@@ -1,12 +1,14 @@
 import { translate } from '@/i18n/i18n'
+import { TUI_AGENT_DISPLAY_NAMES } from '#shared/agent-launch/catalog/tui-agent-display-names'
 import type { AgentCatalogEntry } from './agent-catalog'
 
 export function secondaryAgentCatalogEntries(): AgentCatalogEntry[] {
   return [
     {
       id: 'namiwork',
-      label: '纳米 Work',
+      label: TUI_AGENT_DISPLAY_NAMES.namiwork,
       cmd: 'namiwork tui --new',
+      homepageUrl: 'https://work.n.cn/',
       searchAliases: ['namiwork', 'nami work', '纳米work']
     },
     {

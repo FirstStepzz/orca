@@ -23,7 +23,11 @@ import { agentSessionProviderHandleChainHead } from '../../../shared/agent-sessi
 import type { AgentSessionAccountHome } from '../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { StructuredAgentLaunchPartResolver } from '../../runtime/agent-session/launch/structured-agent-launch-composition'
 import type * as contract from './acp-launch-contract'
-import { acpLaunchSpecForAccount, resolveAcpLaunchCommand } from './acp-launch-command'
+import {
+  acpLaunchSpecForAccount,
+  resolveAcpCompanionEnv,
+  resolveAcpLaunchCommand
+} from './acp-launch-command'
 import { inheritWindowsDiscoveryPath } from '../../pty/environment/windows-app-path'
 import { keptRunningProviderRelayPid } from '../../provider-relay/app-provider-relays'
 import { homeBeforeFirstTurn } from './acp-launch-home-before-first-turn'
@@ -100,7 +104,7 @@ async function readAcpLaunchInvocation(
   if (auth) {
     assertStructuredAgentResolutionCurrent(deps.operation)
   }
-  const resolved = overlayLaunchEnvironment(
+  let resolved = overlayLaunchEnvironment(
     { env, envToDelete: scrubbed },
     process.platform,
     authEnv,
@@ -113,6 +117,15 @@ async function readAcpLaunchInvocation(
     keptRunningProviderRelayPid(deps.chat) !== null
   let invocation: StructuredAgentCommand & { version?: string; kept?: contract.AcpKeptLaunch }
   try {
+    if (spec.resolveEnv) {
+      // A missing companion must not prevent reattaching a provider that is still running.
+      resolved = overlayLaunchEnvironment(
+        resolved,
+        process.platform,
+        await resolveAcpCompanionEnv(spec)
+      )
+      assertStructuredAgentResolutionCurrent(deps.operation)
+    }
     invocation = {
       ...(await resolveAcpLaunchCommand(spec, resolved.env, { ...deps, commandSettings })),
       ...(kept ? { kept: 'running' } : {})

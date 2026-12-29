@@ -1,5 +1,5 @@
-import type { AgentJournalPlanApprovalSubject } from '../../../shared/agent-session/journal/agent-session-journal-approval-subject'
-import { terminalSafe } from '../../../shared/terminal/output/terminal-safe-text'
+import type { AgentJournalPlanApprovalSubject } from '#shared/agent-session/journal/agent-session-journal-approval-subject'
+import { terminalSafe } from '#shared/terminal/output/terminal-safe-text'
 import { boundJournalPromptText } from '../../native-chat/agent-session-journal/item-lifecycle/journal-prompt-body-bounds'
 import {
   RequestPermissionResponseSchema,

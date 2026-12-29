@@ -12,6 +12,7 @@ import type { AcpLaunchSpec } from '../../../acp/launch/acp-launch-contract'
 import { acpStructuredAgentDefinition } from '../../../acp/session/acp-structured-agent-definitions'
 import {
   acpHostProgramTakesNewChats,
+  resolveAcpCompanionEnv,
   resolveAcpLaunchCommand,
   selectAcpHostAccountHome,
   selectAcpHostAccountHomeForCatalog
@@ -62,6 +63,9 @@ function acpChatProgram(spec: AcpLaunchSpec): StructuredAgentChatProgram {
   return {
     resolve: async (shellEnv, commandSettings) => {
       const env = { ...shellEnv, ...spec.env }
+      if (spec.resolveEnv) {
+        Object.assign(env, await resolveAcpCompanionEnv(spec))
+      }
       inheritWindowsDiscoveryPath(shellEnv, env)
       const options = { commandSettings, dataDirectory: getProfileUserDataPath() }
       return { ...(await resolveAcpLaunchCommand(spec, env, options)), env }
@@ -115,6 +119,9 @@ function acpMetadata(spec: AcpLaunchSpec): StructuredAgentRuntimeMetadata {
           launchCheck: {
             resolveLaunch: async (shellEnv, commandSettings) => {
               const env = { ...shellEnv, ...spec.env }
+              if (spec.resolveEnv) {
+                Object.assign(env, await resolveAcpCompanionEnv(spec))
+              }
               inheritWindowsDiscoveryPath(shellEnv, env)
               const invocation = await resolveAcpLaunchCommand(spec, env, {
                 commandSettings,

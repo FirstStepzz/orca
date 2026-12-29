@@ -136,6 +136,8 @@ export type AcpLaunchSpec = AcpToolFreeStore & {
   command: string
   /** The terminal agent's Command setting may name a different program than this chat server. */
   ignoreAgentCommandSetting?: true
+  /** Check companion executables during discovery and launch, outside synchronous registry setup. */
+  resolveEnv?(): Promise<Record<string, string> | null>
   /** Drops Command setting arguments only the terminal agent takes. */
   commandSettingArgs?(prefixArgs: readonly string[]): string[]
   /** `model` is the chat's saved model, passed only to specs that launch with it; `additionalDirs`
