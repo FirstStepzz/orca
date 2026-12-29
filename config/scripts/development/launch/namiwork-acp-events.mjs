@@ -108,6 +108,7 @@ export function createNamiworkEventTranslator(emit) {
   const plans = new Map()
   const publicMessages = new Map()
   let latestScope
+  let sentTaskGuide = false
   let finished = false
 
   function updatePlan(data, scope) {
@@ -197,6 +198,23 @@ export function createNamiworkEventTranslator(emit) {
     }
   }
 
+  function showTaskGuide(data, scope) {
+    // Only the committed, user-facing guide is distinct from mixed reasoning events.
+    if (sentTaskGuide || data?.phase !== 'done' || data.persisted !== true) {
+      return
+    }
+    const text = caption(data.text)
+    if (!text) {
+      return
+    }
+    sentTaskGuide = true
+    emit({
+      sessionUpdate: 'agent_thought_chunk',
+      messageId: `namiwork-task-guide:${scope}`,
+      content: { type: 'text', text: `**纳米 Work 任务思路**\n\n${text}` }
+    })
+  }
+
   function streamPanelText(data, scope) {
     const { text, delta } = data ?? {}
     if (
@@ -236,6 +254,8 @@ export function createNamiworkEventTranslator(emit) {
       updateTool(payload.data, scope)
     } else if (panel?.stream === 'tool') {
       updateTool(panel.data, scope)
+    } else if (panel?.stream === 'expert_response_guide') {
+      showTaskGuide(panel.data, scope)
     } else if (panel?.stream === 'assistant') {
       // Plain chat deltas may retract public content. Orca's append-only chunks
       // cannot render that faithfully, so those messages wait for final text.

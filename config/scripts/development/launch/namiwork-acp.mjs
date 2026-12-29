@@ -16,7 +16,7 @@ import { namiworkSessionStore } from './namiwork-acp-sessions.mjs'
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.4.0'
+const version = '0.4.1'
 const cancelWaitMs = 6_000
 const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
