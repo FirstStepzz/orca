@@ -1,7 +1,8 @@
 const maxCaptionLength = 300
 const maxPlanSteps = 80
 const maxPlanSnapshots = 40
-const maxTools = 250
+const maxActiveTools = 250
+const maxRecentResults = 1024
 const maxStreamedTextLength = 256 * 1024
 const planStatuses = new Set(['pending', 'in_progress', 'completed', 'failed', 'skipped'])
 const interactiveTools = new Set([
@@ -91,7 +92,7 @@ function boundEvent(record, identity) {
   return { payload, panel, scope: JSON.stringify([nativeSessionId, runId]) }
 }
 
-function planArgs(value) {
+function toolArgs(value) {
   // Older direct streams can encode the same args object as a JSON string.
   if (typeof value === 'string' && value.length <= 128 * 1024) {
     try {
@@ -103,8 +104,70 @@ function planArgs(value) {
   return typeof value === 'object' ? value : null
 }
 
+function toolKind(name) {
+  switch (name) {
+    case 'Bash':
+      return 'execute'
+    case 'image_view':
+    case 'Read':
+      return 'read'
+    case 'file_change':
+    case 'Edit':
+    case 'Write':
+      return 'edit'
+    default:
+      return 'other'
+  }
+}
+
+function toolCaption(value, command) {
+  const text = caption(value)
+  if (!text || (typeof command === 'string' && command.trim() && text.includes(caption(command)))) {
+    return ''
+  }
+  const sensitive =
+    /(?:password|passphrase|token|secret|authorization|cookie|api[_ -]?key|密码|口令|验证码|\b\w+:\/\/\S+@|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]+|\bcurl\s+-|\s-(?:p|u)\s+\S)/i
+  return sensitive.test(text) ? '' : text
+}
+
+function displayCommand(value) {
+  // Compound commands, scripts and arbitrary arguments can contain credentials or prompt text.
+  if (
+    typeof value !== 'string' ||
+    value.length > maxCaptionLength ||
+    toolCaption(value) !== value
+  ) {
+    return undefined
+  }
+  if (
+    /^(?:pwd|whoami|xcodebuild -version|xcrun simctl list devices(?: available)?|git (?:status|diff|log|show|branch|rev-parse)(?: (?:--?[\w-]+|HEAD))*)$/.test(
+      value
+    ) ||
+    /^(?:ls|cat|wc|head|tail|stat)(?: [ .\w/-]+)?$/.test(value)
+  ) {
+    return value
+  }
+  return undefined
+}
+
+function toolInput(data, kind, previous) {
+  const raw = kind === 'execute' ? toolArgs(data.args)?.command : undefined
+  const command = displayCommand(raw) ?? previous?.command
+  // Orca derives the visible row from input. Later title updates do not replace its tool name.
+  const description =
+    toolCaption(data.actionText, raw) ||
+    (previous?.description !== 'Bash' && previous?.description) ||
+    (data.label !== data.name && toolCaption(data.label, raw)) ||
+    (kind === 'execute' && !command ? 'Bash' : '')
+  return {
+    ...(command && { command }),
+    ...(description && { description })
+  }
+}
+
 export function createNamiworkEventTranslator(emit) {
   const tools = new Map()
+  const recentResults = new Set()
   const plans = new Map()
   const publicMessages = new Map()
   let latestScope
@@ -112,7 +175,7 @@ export function createNamiworkEventTranslator(emit) {
   let finished = false
 
   function updatePlan(data, scope) {
-    const args = planArgs(data.args)
+    const args = toolArgs(data.args)
     if (
       args?.schemaVersion !== 2 ||
       !boundedIdentifier(args.planId) ||
@@ -157,34 +220,53 @@ export function createNamiworkEventTranslator(emit) {
       return
     }
     const toolCallId = `namiwork-tool:${JSON.stringify([scope, nativeId])}`
-    let state = tools.get(toolCallId)
-    if (!state) {
-      if (tools.size >= maxTools) {
-        return
-      }
-      const title = caption(data.label) || caption(data.name) || '纳米 Work 工具'
-      state = { title, settled: false }
-      tools.set(toolCallId, state)
-      emit({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'other', status: 'in_progress' })
-    }
-    if (state.settled) {
+    if (recentResults.has(toolCallId)) {
       return
     }
-    if (data.phase === 'update') {
-      const title = caption(data.actionText)
-      if (title && title !== state.title) {
-        state.title = title
-        emit({ sessionUpdate: 'tool_call_update', toolCallId, title })
+    let state = tools.get(toolCallId)
+    if (!state) {
+      if (tools.size >= maxActiveTools) {
+        return
       }
-    } else if (data.phase === 'result' && typeof data.isError === 'boolean') {
-      state.settled = true
+      const kind = toolKind(data.originalToolName ?? data.name)
+      const title =
+        kind === 'execute'
+          ? 'Bash'
+          : toolCaption(data.label) || toolCaption(data.name) || '纳米 Work 工具'
+      const input = toolInput(data, kind)
+      state = { title, kind, input }
+      tools.set(toolCallId, state)
+      emit({
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title,
+        kind,
+        status: 'in_progress',
+        rawInput: input
+      })
+    } else if (data.phase !== 'result') {
+      const input = toolInput(data, state.kind, state.input)
+      if (input.description !== state.input.description || input.command !== state.input.command) {
+        state.input = input
+        emit({ sessionUpdate: 'tool_call_update', toolCallId, rawInput: input })
+      }
+    }
+    if (data.phase === 'result' && typeof data.isError === 'boolean') {
+      // Only in-flight calls consume slots. Deduplicate recent direct/panel echoes separately.
+      tools.delete(toolCallId)
+      recentResults.add(toolCallId)
+      if (recentResults.size > maxRecentResults) {
+        recentResults.delete(recentResults.values().next().value)
+      }
       // Nami Work uses the same raw envelopes for privacy and approval cards.
       // Only the provider's display label is a bounded public result summary.
-      const summary = caption(data.actionText)
+      const summary = toolCaption(data.actionText, toolArgs(data.args)?.command)
+      const needsDescription = !state.input.description || state.input.description === 'Bash'
       emit({
         sessionUpdate: 'tool_call_update',
         toolCallId,
         status: data.isError ? 'failed' : 'completed',
+        ...(summary && needsDescription && { rawInput: { ...state.input, description: summary } }),
         ...(summary
           ? { content: [{ type: 'content', content: { type: 'text', text: summary } }] }
           : {})
@@ -269,14 +351,12 @@ export function createNamiworkEventTranslator(emit) {
     }
     finished = true
     for (const [toolCallId, state] of tools) {
-      if (!state.settled) {
-        emit({
-          sessionUpdate: 'tool_call_update',
-          toolCallId,
-          title: `${state.title}（结果未确认）`,
-          status: 'failed'
-        })
-      }
+      emit({
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        title: `${state.title}（结果未确认）`,
+        status: 'failed'
+      })
     }
     if (completed) {
       const text = visibleNamiworkFinalAnswer(answer)
