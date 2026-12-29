@@ -55,9 +55,13 @@ const NODE_RUNTIME_INCLUDE = [
   'src/main/native-chat/paste-files/native-chat-paste-files.test.ts',
   'src/main/native-chat/agent-session-journal/**/*.test.ts',
   'src/main/runtime/rpc/methods/structured-sessions/attachments/structured-agent-session-visual.test.ts',
-  // Bun on macOS fails its read-only directory case with ENOTEMPTY; Node passes it.
   ...(process.platform === 'darwin'
-    ? ['config/scripts/worktree-storage/reclaim-worktree-generated-files.test.mjs']
+    ? [
+        // Bun on macOS fails its read-only directory case with ENOTEMPTY; Node passes it.
+        'config/scripts/worktree-storage/reclaim-worktree-generated-files.test.mjs',
+        // The dismissal cache reopens SQLite read-only, which fails with SQLITE_CANTOPEN on Bun.
+        'src/main/runtime/push/notifications/structured-question-recovery.performance.test.ts'
+      ]
     : []),
   // Bun on Windows turns `file:////host/share` into `\host\share`; Electron main's Node rejects it.
   // Bun's fs.watch reports a deleted watch root by plain path, not libuv's namespaced echo.
