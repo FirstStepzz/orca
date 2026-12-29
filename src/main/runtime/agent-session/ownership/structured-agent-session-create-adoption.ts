@@ -26,6 +26,10 @@ import {
 } from '../../../native-chat/conversation-adoption/structured-agent-session-history-adoption'
 import { structuredAgentRuntimeMetadata } from '../installation/structured-agent-runtime-metadata'
 import { resolveAdoptedTranscriptFolder } from '../../../native-chat/agent-session-journal/history-import/adopted-transcript-source'
+import { replacementItem } from '../../../native-chat/agent-session-journal/history-import/journal-replacement-items'
+import { LEGACY_IMPORT_BLOCK_LIMITS } from '../../../native-chat/agent-session-journal/history-import/journal-transcript-import-limits'
+import type { StructuredAgentNativeHistoryReader } from '#shared/agent-session/lifecycle/operations/structured-agent-native-history'
+import type { AgentSessionAccountHome } from '#shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import {
   findStructuredAgentSessionAdoptionTranscript,
   type StructuredAgentSessionAdoptionInput
@@ -112,6 +116,64 @@ export function requireUnownedStructuredAgentSessionAdoption(input: {
     : null
   if (conflict) {
     throw structuredAdoptionConflictError(conflict)
+  }
+}
+
+export async function structuredAgentNativeHistoryAdoptAttach(input: {
+  definition: {
+    agent: AgentSessionProviderHandle['agent']
+    handleTransport: AgentSessionProviderHandle['transport']
+  }
+  providerSessionId: string
+  workspaceCwd: string
+  launchEnv: NodeJS.ProcessEnv
+  accountHome: AgentSessionAccountHome
+  selfSessionId: string
+  readNativeHistory: StructuredAgentNativeHistoryReader
+  host: StructuredAgentSessionHost | null
+}): Promise<NonNullable<AgentSessionAttachParams['adopt']>> {
+  const { definition, providerSessionId } = input
+  const { agent, handleTransport: transport } = definition
+  if (input.host?.deps.store.deletedChats.hasConversation({ provider: agent, providerSessionId })) {
+    throw agentSessionRefusalError('agent_session_identity_required', {
+      reason: 'transcriptNotFound'
+    })
+  }
+  const history = await input
+    .readNativeHistory({
+      ...input,
+      findOwner: async (matches) => {
+        const records = input.host?.deps.store.listConversations() ?? []
+        for (const owner of listStructuredProviderSessionOwnership(records)) {
+          if (
+            owner.provider === agent &&
+            owner.role === 'head' &&
+            owner.sessionId !== input.selfSessionId &&
+            (await matches(owner.providerSessionId))
+          ) {
+            throw structuredAdoptionConflictError(owner)
+          }
+        }
+      }
+    })
+    .catch((error: unknown) => {
+      if (isAgentSessionRefusalError(error)) {
+        throw error
+      }
+      throw agentSessionRefusalError('agent_session_identity_required', {
+        reason: 'transcriptUnreadable'
+      })
+    })
+  return {
+    providerHandle: { transport, agent, nativeId: providerSessionId },
+    nativeItems: history.messages.map(({ id, role, text, at }) =>
+      replacementItem(
+        { id, role, blocks: [{ type: 'text', text }], source: 'transcript', timestamp: at ?? null },
+        { provider: 'legacy', agent, sessionId: providerSessionId, recordId: id },
+        LEGACY_IMPORT_BLOCK_LIMITS
+      )
+    ),
+    conversationName: history.title
   }
 }
 

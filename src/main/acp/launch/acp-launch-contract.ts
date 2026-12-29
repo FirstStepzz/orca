@@ -10,6 +10,7 @@ import type { AgentCliMinimumVersionPolicy } from '../../agent-launch/preflight/
 import type { AcpSkillRootsLoader } from './acp-skill-roots'
 import type { AcpInstructionsDelivery } from './acp-instructions'
 import type * as cliConversations from '../../native-chat/conversation-adoption/structured-agent-cli-conversations'
+import type { StructuredAgentNativeHistoryReader } from '#shared/agent-session/lifecycle/operations/structured-agent-native-history'
 
 import type { StructuredAgentSessionGoneRun } from '../../native-chat/agent-session-wire/host/structured-agent-session-conversation-open'
 import type { AcpSignInWatch } from '../process/acp-agent-connection'
@@ -281,6 +282,7 @@ export type AcpLaunchSpec = AcpToolFreeStore & {
   /** `instructions` leaves a file in the chat's own folder, so Orca never adds any just for visuals. */
   instructionsInWorkspace?: true
   transcriptImport: cliConversations.StructuredAgentTranscriptImport | null
+  readNativeHistory?: StructuredAgentNativeHistoryReader
   sessionHistory: cliConversations.StructuredAgentSessionHistory
   /** Multiplexes concurrent chats onto one ACP server process per launch key instead of spawning
    *  overlapping processes against the same conversation store. */

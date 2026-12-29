@@ -69,6 +69,9 @@ async function readAdoptedTranscript(
   if (!adopt) {
     return null
   }
+  if (adopt.nativeItems?.length) {
+    return adopt.nativeItems
+  }
   if (!adopt.transcriptPath) {
     throw agentSessionRefusalError('agent_session_identity_required', {
       reason: 'transcriptNotFound'
@@ -188,7 +191,7 @@ async function applyAdoptedTranscript(
     )
     return
   }
-  if (!adopt.transcriptPath) {
+  if (!adopt.transcriptPath && !adopt.nativeItems?.length) {
     throw agentSessionRefusalError('agent_session_identity_required', {
       reason: 'transcriptNotFound'
     })

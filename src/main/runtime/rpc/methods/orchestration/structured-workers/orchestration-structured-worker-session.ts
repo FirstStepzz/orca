@@ -129,6 +129,7 @@ async function stampWorkerChat(
 
 export async function createStructuredWorkerSession(args: {
   runtime: OrcaRuntimeService
+  resumeNamiwork?: string
   worktreeId: string
   agent: TuiAgent
   dispatchId: string
@@ -175,6 +176,8 @@ export async function createStructuredWorkerSession(args: {
       worktree: `id:${args.worktreeId}`,
       agent: args.agent,
       person: args.person,
+      // Use the same account, workspace and single-owner checks as an interactive import.
+      ...(args.resumeNamiwork ? { resumeFrom: { providerSessionId: args.resumeNamiwork } } : {}),
       // Absent, the host seeds the user's saved selection — the same fallback a chat gets.
       ...(args.options ? { options: args.options } : {}),
       // A named model replaces the saved selection so another model's options cannot ride along.

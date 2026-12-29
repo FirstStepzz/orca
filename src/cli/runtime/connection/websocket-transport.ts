@@ -9,6 +9,7 @@ import {
   stripRequestSentData
 } from '../../../shared/remote-runtime/remote-runtime-client-error'
 import { AGENT_LAUNCH_RUNTIME_CAPABILITY } from '../../../shared/agent-launch/contracts/agent-launch-runtime-capability'
+import { AGENT_SESSION_CREATE_MESSAGE_RUNTIME_CAPABILITY } from '#shared/agent-session/lifecycle/operations/agent-session-create-capabilities'
 import {
   AGENT_SESSION_COHERENT_MODEL_CATALOG_CAPABILITY,
   AGENT_SESSION_RENAME_ONLY_CLIENT_CAPABILITY,
@@ -68,6 +69,9 @@ const AGENT_READ_CLIENT_CAPABILITIES = [
 ] as const
 
 function clientCapabilitiesFor(method: string) {
+  if (method === 'agentSession.create') {
+    return [...AGENT_READ_CLIENT_CAPABILITIES, AGENT_SESSION_CREATE_MESSAGE_RUNTIME_CAPABILITY]
+  }
   if (method === 'agentSession.modelCatalog' || method === 'preflight.agentModels') {
     return [...AGENT_READ_CLIENT_CAPABILITIES, AGENT_SESSION_COHERENT_MODEL_CATALOG_CAPABILITY]
   }

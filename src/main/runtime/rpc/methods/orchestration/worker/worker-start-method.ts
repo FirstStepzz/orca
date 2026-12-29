@@ -70,6 +70,14 @@ export async function startWorker(
   startFollowUp?: WorkerFollowUp
 ): Promise<unknown> {
   const { runtime, orchestrationMutation, orchestrationCaller } = ctx
+  // Remote-owned starts were routed before this handler. Legacy federation launches a new CLI.
+  if (startParams.resumeNamiwork && startParams.on) {
+    throw new OrchestrationError(
+      'incompatible_runtime',
+      'Resuming Nami Work requires an updated execution host that owns its chat workers.',
+      { effectsApplied: false }
+    )
+  }
   if (startParams.origin !== undefined && startParams.on) {
     throw new OrchestrationError(
       'invalid_argument',
@@ -154,7 +162,8 @@ export async function prepareWorkerStart(
   {
     runtime,
     orchestrationCompatibilityEvidence,
-    orchestrationCaller
+    orchestrationCaller,
+    callerScope
   }: Omit<WorkerStartContext, 'orchestrationMutation'>,
   followUp?: WorkerFollowUp
 ) {
@@ -239,6 +248,20 @@ export async function prepareWorkerStart(
           : undefined,
         taskReferences: [...(params.parent ? [params.parent] : []), ...(taskDeps ?? [])]
       })
+  // Import exposes prior conversation history. A shared bot or a nested helper must not
+  // use its worker-start grant to import a thread from the host owner's CLI account.
+  if (
+    params.resumeNamiwork &&
+    (helperCreator ||
+      callerScope?.kind === 'bot-share' ||
+      (orchestrationCaller?.kind === 'peer' && !params.adoptTaskId))
+  ) {
+    throw new OrchestrationError(
+      'invalid_argument',
+      '--resume-namiwork requires a host-authorized Run coordinator.',
+      { effectsApplied: false }
+    )
+  }
   // Name the Run in every receipt so a reused, stale binding is visible.
   const withRun = (receipt: unknown): unknown => {
     if (!receipt || typeof receipt !== 'object') {

@@ -246,7 +246,8 @@ export async function handleStructuredAgentSessionCreateSupport(
     rethrowWslOfflineCoded
   )
   if (support.supported && params.resumeFrom) {
-    if (!structuredAgentRuntimeMetadata(params.agent)?.transcriptImport) {
+    const metadata = structuredAgentRuntimeMetadata(params.agent)
+    if (!metadata?.transcriptImport && !metadata?.readNativeHistory) {
       return { supported: false, reason: 'hostUnsupported' } as const
     }
     // Validate the handoff before the client closes the terminal or opens the chat.

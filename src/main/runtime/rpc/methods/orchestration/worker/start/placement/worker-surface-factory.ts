@@ -21,6 +21,7 @@ type WorkerSurfaceFactoryArgs = {
   db: OrchestrationDb
   dispatchId: string
   terminalTitle: string
+  params: { resumeNamiwork?: string }
   parentPermission?: CoordinatorChatPermission
   launch: { preferences?: AgentLaunchPreferences }
   effects: WorkerEffect[]
@@ -52,6 +53,7 @@ export function workerSurfaceFactory(
         worktreeId,
         agent,
         dispatchId: args.dispatchId,
+        resumeNamiwork: args.params.resumeNamiwork,
         parentPermission: args.parentPermission,
         ...(args.launch.preferences ? { launchPreferences: args.launch.preferences } : {}),
         effects: args.effects,
@@ -65,6 +67,10 @@ export function workerSurfaceFactory(
       }
     },
     createTerminalAgent: async ({ worktreeId }) => {
+      // A later host-availability downgrade cannot create an unrelated terminal thread.
+      if (args.params.resumeNamiwork) {
+        throw new Error('Cannot resume a Nami Work chat in a new terminal.')
+      }
       recordSurfaceStage(worktreeId)
       const dispatch = args.db.dispatches.getDispatchContextById(args.dispatchId)
       const terminal = await createExistingWorktreeWorkerTerminal({

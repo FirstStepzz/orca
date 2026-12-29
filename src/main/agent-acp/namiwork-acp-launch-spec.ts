@@ -4,6 +4,8 @@ import { NAMIWORK_ACP_DIALECT } from '../acp/acp-dialects/namiwork-dialect'
 import { hostFolderAccountBinding } from '../acp/launch/acp-account-binding'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { namiworkAdapterPath, namiworkLaunchEnv } from './namiwork-installation'
+import { namiworkNativeHistoryReader } from './namiwork-native-history'
+import { resumeInvocationFromOptions } from '#shared/agent-launch/startup/agent-resume-invocation'
 
 const namiworkModelsSchema = lazyZodSchema(() =>
   z.array(
@@ -68,10 +70,13 @@ export function namiworkAcpLaunchSpec(): AcpLaunchSpec | null {
     keepsEverySession: true,
     resumePreference: 'resume',
     transcriptImport: null,
+    readNativeHistory: namiworkNativeHistoryReader(command),
     sessionHistory: {
       rowAgents: [],
+      resumeAgents: ['namiwork'],
       rowSessionId: ({ handle }) => handle.nativeId,
-      parseResumeArgs: () => null
+      parseResumeArgs: (args) =>
+        resumeInvocationFromOptions(args, { targetless: [], markers: ['--session', '--resume'] })
     }
   }
 }

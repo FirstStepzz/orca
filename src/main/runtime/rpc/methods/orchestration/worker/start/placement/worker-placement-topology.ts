@@ -131,6 +131,7 @@ export async function createExistingWorktreeWorkerTerminal(args: {
 /** Return structured workers in the terminal authority shape; registry-backed pane/incarnation getters keep requireWorkerAuthority mode-independent. */
 export async function createStructuredWorkerSessionForWorktree(args: {
   runtime: OrcaRuntimeService
+  resumeNamiwork?: string
   worktreeId: string
   agent: TuiAgent
   dispatchId: string
@@ -163,6 +164,7 @@ export async function createStructuredWorkerSessionForWorktree(args: {
       : selection
   const created = await createStructuredWorkerSession({
     runtime: args.runtime,
+    resumeNamiwork: args.resumeNamiwork,
     worktreeId: args.worktreeId,
     agent: args.agent,
     dispatchId: args.dispatchId,

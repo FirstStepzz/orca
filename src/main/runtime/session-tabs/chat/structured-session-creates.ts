@@ -29,6 +29,7 @@ import {
   requireUnownedStructuredAgentSessionAdoption,
   resolveCommittedStructuredAgentSessionAdoptionIntent,
   resolveStructuredAgentSessionAdoptionForCreate,
+  structuredAgentNativeHistoryAdoptAttach,
   structuredAgentSessionAdoptAttach,
   type StructuredAgentSessionCreateIntentInput
 } from '../../agent-session/ownership/structured-agent-session-create-adoption'
@@ -165,8 +166,13 @@ export class StructuredSessionCreates {
     })
     // Adopting a conversation reads the agent's own transcript, so only an agent registered with an
     // importer adopts.
-    const transcriptImport = structuredAgentRuntimeMetadata(input.agent)?.transcriptImport
-    if (!resolveAccountHome || !support.supported || (input.resumeFrom && !transcriptImport)) {
+    const metadata = structuredAgentRuntimeMetadata(input.agent)
+    const { transcriptImport, readNativeHistory } = metadata ?? {}
+    if (
+      !resolveAccountHome ||
+      !support.supported ||
+      (input.resumeFrom && !transcriptImport && !readNativeHistory)
+    ) {
       // An offline project says so, whichever runtime it is set to.
       if (!support.supported) {
         assertWslBridgePathOnline(
@@ -207,6 +213,19 @@ export class StructuredSessionCreates {
       : ''
     const permissionMode = options?.[AGENT_CHAT_PERMISSION_MODE_OPTION_ID]
     const selectedAccountHome = await resolveAccountHome({ launchEnv, location }, permissionMode)
+    const nativeAdoption =
+      resumeFrom && readNativeHistory
+        ? await structuredAgentNativeHistoryAdoptAttach({
+            definition,
+            providerSessionId: resumeFrom.providerSessionId,
+            workspaceCwd,
+            launchEnv: await resolveHostStructuredAgentLaunchEnvironment(input.agent, settings),
+            accountHome: selectedAccountHome,
+            selfSessionId: input.envelope.sessionId,
+            readNativeHistory,
+            host
+          })
+        : null
     // Adoption pins the transcript's actual account home; fresh-create defaults may open a blank conversation under the old name.
     const adoption =
       resumeFrom && transcriptImport
@@ -240,27 +259,29 @@ export class StructuredSessionCreates {
       agent: input.agent,
       accountHome: adoption ? adoption.accountHome : selectedAccountHome,
       ...(options ? { options } : {}),
-      ...(input.resumeFrom && adoption
-        ? {
-            adopt: structuredAgentSessionAdoptAttach({
-              definition,
-              handleNamesTranscript: transcriptImport!.handleNamesTranscript,
-              ...(input.agent === 'codex'
-                ? {
-                    conversationStore:
-                      transcriptImport!.conversationStore({
-                        accountHome: adoption.accountHome,
-                        launchEnv
-                      }) ?? undefined
-                  }
-                : {}),
-              transcriptPath: adoption.transcriptPath,
-              providerSessionId: input.resumeFrom.providerSessionId,
-              workspaceCwd: adoption.folder,
-              conversationName: adoption.conversationName
-            })
-          }
-        : {}),
+      ...(nativeAdoption
+        ? { adopt: nativeAdoption }
+        : input.resumeFrom && adoption
+          ? {
+              adopt: structuredAgentSessionAdoptAttach({
+                definition,
+                handleNamesTranscript: transcriptImport!.handleNamesTranscript,
+                ...(input.agent === 'codex'
+                  ? {
+                      conversationStore:
+                        transcriptImport!.conversationStore({
+                          accountHome: adoption.accountHome,
+                          launchEnv
+                        }) ?? undefined
+                    }
+                  : {}),
+                transcriptPath: adoption.transcriptPath,
+                providerSessionId: input.resumeFrom.providerSessionId,
+                workspaceCwd: adoption.folder,
+                conversationName: adoption.conversationName
+              })
+            }
+          : {}),
       ...(adoption && adoption.folder !== workspaceCwd
         ? { hostLaunchDirectory: adoption.folder }
         : {}),

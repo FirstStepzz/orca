@@ -5,6 +5,7 @@ import type { z } from 'zod'
 import type { WorkerStartParams } from '../../../../../shared/rpc-contract/orchestration/orchestration-worker-start-params'
 import {
   ORCHESTRATION_CHAT_LINEAGE_RUNTIME_CAPABILITY,
+  ORCHESTRATION_NAMIWORK_RESUME_RUNTIME_CAPABILITY,
   ORCHESTRATION_REMOTE_OWNED_WORKERS_RUNTIME_CAPABILITY,
   ORCHESTRATION_WORKER_LAUNCH_PREFERENCES_RUNTIME_CAPABILITY
 } from '../../../../../shared/orchestration/orchestration-runtime-capabilities'
@@ -55,7 +56,7 @@ import {
 type StartParams = z.infer<typeof WorkerStartParams>
 type StartContext = Pick<
   RpcContext,
-  'runtime' | 'orchestrationCompatibilityEvidence' | 'orchestrationCaller'
+  'runtime' | 'orchestrationCompatibilityEvidence' | 'orchestrationCaller' | 'callerScope'
 >
 
 /** Whether the server runs the workers placed on it as its own; an older one keeps today's remote attachments. */
@@ -123,6 +124,17 @@ export async function startRemoteOwnedWorker(
   const { params, coordinator, bindRun, helperCreator, taskDeps, existingTask, withRun } =
     await prepareWorkerStart(startParams, ctx)
   const server = await runtime.resolveOrchestrationWorkerServer(params.on!)
+  // Check before reserving a task. Older servers would drop the native ID and start fresh.
+  if (
+    params.resumeNamiwork &&
+    !(await serverSupports(runtime, server, ORCHESTRATION_NAMIWORK_RESUME_RUNTIME_CAPABILITY))
+  ) {
+    throw new OrchestrationError(
+      'incompatible_runtime',
+      `Update or restart Orca on ${server.name} to resume a Nami Work conversation. Nothing was started.`,
+      { effectsApplied: false }
+    )
+  }
   const launch = await prepareRemoteOwnedRetryLaunch(params, server.name, () =>
     serverSupports(runtime, server, ORCHESTRATION_WORKER_LAUNCH_PREFERENCES_RUNTIME_CAPABILITY)
   )

@@ -171,6 +171,7 @@ function acpMetadata(spec: AcpLaunchSpec): StructuredAgentRuntimeMetadata {
     },
     modelCatalog: (context) => acpModelCatalogDiscovery(spec, context),
     transcriptImport: spec.transcriptImport,
+    ...(spec.readNativeHistory ? { readNativeHistory: spec.readNativeHistory } : {}),
     sessionHistory: spec.sessionHistory
   }
 }

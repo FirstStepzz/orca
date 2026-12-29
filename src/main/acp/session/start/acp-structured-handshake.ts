@@ -160,7 +160,14 @@ export async function initializeAcpStructuredSession(
           cwd: openCwd,
           mcpServers: launch.mcpServers ?? [],
           ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
-          ...acpSessionOpenFields(launch, meta, sessionMetaRefused, reopen),
+          ...acpSessionOpenFields(
+            launch,
+            reopen && resume?.adopted && spec.agent === 'namiwork'
+              ? { ...meta, 'orca/namiwork/adopt': true }
+              : meta,
+            sessionMetaRefused,
+            reopen
+          ),
           ...setup
         },
         acceptSession,
@@ -197,6 +204,7 @@ export async function initializeAcpStructuredSession(
       now,
       warn: (fields) => deps.logger?.warn(ACP_REOPEN_FAILED, { ...fields, sessionId }),
       reopenIn,
+      ...(spec.agent === 'namiwork' ? { keepsAdoptedSession: true } : {}),
       catchUpOnRestoreFailure: Boolean(backend)
     })
     if ('reopened' in outcome) {

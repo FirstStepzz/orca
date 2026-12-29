@@ -37,6 +37,8 @@ export const WorkerStartParams = lazyZodSchema(() =>
       setup: z.enum(['run', 'skip', 'inherit']).optional(),
       terminal: OptionalString,
       agent: OptionalString,
+      /** An unowned Nami Work CLI thread, verified against the execution host's account and workspace. */
+      resumeNamiwork: z.string().uuid().optional(),
       model: OptionalWorkerLaunchPreference,
       effort: OptionalWorkerLaunchPreference,
       retryOf: OptionalString,
@@ -59,6 +61,20 @@ export const WorkerStartParams = lazyZodSchema(() =>
       chatLineage: z.literal(true).optional()
     })
     .superRefine((params, ctx) => {
+      if (
+        params.resumeNamiwork &&
+        (params.agent !== 'namiwork' ||
+          !/^(?:id:.+|path:\/.+)$/.test(params.worktree ?? '') ||
+          params.terminal !== undefined ||
+          params.retryOf !== undefined)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['resumeNamiwork'],
+          message:
+            '--resume-namiwork requires --agent namiwork and an existing --worktree id:<id> or path:<absolute-path>, without --terminal or --retry-of.'
+        })
+      }
       if (!params.task && !params.spec) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

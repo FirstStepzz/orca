@@ -54,6 +54,13 @@ export async function preflightWorkerLaunchMode(
     }),
     args.chat
   )
+  if (args.params.resumeNamiwork && (args.agent !== 'namiwork' || mode.mode !== 'structured')) {
+    throw new OrchestrationError(
+      'agent_unconfigured',
+      '--resume-namiwork requires Nami Work Chat support on this host. No new terminal was started.',
+      { effectsApplied: false }
+    )
+  }
   const settled = settleWorkerLaunchPreferencesForMode(
     args.agent,
     args.reopensTerminal ? 'terminal' : mode.mode,

@@ -61,6 +61,7 @@ export async function reopenAcpSession<Opened>(input: {
   warn: Parameters<typeof acpReopenTakeover>[2]['warn']
   reopenIn: (cwd: string) => Promise<Opened>
   catchUpOnRestoreFailure?: boolean
+  keepsAdoptedSession?: true
 }): Promise<{ reopened: Opened } | { takeover: Awaited<ReturnType<typeof acpReopenTakeover>> }> {
   const { resume, dialect, cwd, connection, assertStarting, signal, reopenIn } = input
   const retry = { signal, assertCurrent: assertStarting }
@@ -82,6 +83,9 @@ export async function reopenAcpSession<Opened>(input: {
       }
     } catch (followFailed) {
       error = followFailed
+    }
+    if (resume.adopted && input.keepsAdoptedSession) {
+      throw new AgentSessionStartFailure(error, 'never')
     }
     if (error instanceof AcpConversationBackendChanged) {
       assertStarting()
@@ -243,9 +247,10 @@ export async function resolveAcpLaunchResume(input: {
   if (!head) {
     return null
   }
-  const origin = input.dialect.keepStricterAdoptedMode
-    ? input.providerHandleChain.findLast((link) => link.origin !== 'resumed')?.origin
-    : head.origin
+  const origin =
+    input.dialect.keepStricterAdoptedMode || input.agent === 'namiwork'
+      ? input.providerHandleChain.findLast((link) => link.origin !== 'resumed')?.origin
+      : head.origin
   const poisoned =
     input.dialect.replacesPoisonedSession &&
     (await savedItemRecorded(

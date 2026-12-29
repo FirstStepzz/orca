@@ -1,17 +1,21 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import {
   createNamiworkEventTranslator,
   visibleNamiworkFinalAnswer
 } from './namiwork-acp-events.mjs'
+import {
+  NamiworkExistingSessionError,
+  readNamiworkExistingSession
+} from './namiwork-acp-history.mjs'
 import { isPromptBlock, writePromptImages } from './namiwork-acp-images.mjs'
 import { answerNamiWorkRequest, readNamiWorkRequest } from './namiwork-acp-requests.mjs'
-import { namiworkSessionStore } from './namiwork-acp-sessions.mjs'
+import { namiworkSessionStore, openNamiworkSession } from './namiwork-acp-sessions.mjs'
 import { steerNamiworkSession, supportsNamiworkSteering } from './namiwork-acp-steering.mjs'
 import {
   namiworkWorkerReportRule,
@@ -23,7 +27,7 @@ import {
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.4.5'
+const version = '0.4.6'
 const cancelWaitMs = 6_000
 const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
@@ -364,7 +368,7 @@ async function finishNativeTurn(args, session, turn) {
 async function runPrompt(id, sessionId, session, cli, prompt, instructions, images, worker) {
   const message = worker ? `${prompt}\n\n${namiworkWorkerReportRule}` : prompt
   const nativeScope = session.nativeId
-    ? ['--session', session.nativeId]
+    ? [session.adopted ? '--resume' : '--session', session.nativeId]
     : ['--new', '--workspace', session.cwd]
   const task =
     !session.nativeId && instructions ? `${instructions}\n\n【当前任务】\n${message}` : message
@@ -381,7 +385,22 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
   }
   session.turn = turn
   try {
-    if (session.needsNativeVerification) {
+    if (session.adopted) {
+      // The original Core may have switched accounts or started a turn outside Orca.
+      const verified = await readNamiworkExistingSession(cli, session.nativeId, {
+        cwd: session.cwd,
+        forResume: true,
+        signal: turn.controller.signal
+      }).catch(() => null)
+      if (turn.cancelled) {
+        result(id, { stopReason: 'cancelled' })
+        return
+      }
+      if (!verified) {
+        error(id, -32603, '无法确认原对话仍属于当前账号和工作区，或原对话已有任务在运行。')
+        return
+      }
+    } else if (session.needsNativeVerification) {
       const readable = await nativeSessionIsReadable(turn, session.nativeId)
       if (turn.cancelled) {
         result(id, { stopReason: 'cancelled' })
@@ -457,48 +476,6 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
   }
 }
 
-async function openSession(params, getModels, resume) {
-  const cwd = params?.cwd
-  if (
-    typeof cwd !== 'string' ||
-    !isAbsolute(cwd) ||
-    !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()
-  ) {
-    return null
-  }
-  const saved = resume ? sessionStore?.read(params.sessionId, cwd) : null
-  if (resume && !saved) {
-    return { missingSession: true }
-  }
-  const models = await getModels()
-  const sessionId = resume ? params.sessionId : randomUUID()
-  const session = {
-    id: sessionId,
-    cwd,
-    nativeId: saved?.nativeId,
-    needsNativeVerification: Boolean(saved?.nativeId),
-    defaultModel: models.defaultId,
-    modelOptions: models.options,
-    selections: {}
-  }
-  // A retired model still belongs to the saved conversation. Ignore only its stale option.
-  for (const [key, value] of Object.entries(saved?.selections ?? {})) {
-    setOption(session, key, value)
-  }
-  if (Array.isArray(params.configOptions)) {
-    for (const option of params.configOptions) {
-      if (!setOption(session, option?.configId, option?.value)) {
-        return { invalidOption: true }
-      }
-    }
-  }
-  if (!resume) {
-    sessionStore?.write(sessionId, session)
-  }
-  sessions.set(sessionId, session)
-  return { sessionId, configOptions: configOptions(session) }
-}
-
 async function handleMessage(request, cli, instructions, getModels) {
   const { id, method, params } = request
   if (method === 'session/cancel') {
@@ -532,13 +509,26 @@ async function handleMessage(request, cli, instructions, getModels) {
     result(id, { outcome })
   } else if (method === 'session/new' || method === 'session/resume') {
     const resume = method === 'session/resume'
-    const opened = await openSession(params, getModels, resume)
+    const opened = await openNamiworkSession({
+      params,
+      getModels,
+      resume,
+      cli,
+      sessions,
+      sessionStore,
+      setOption
+    })
     if (opened?.missingSession) {
       error(id, -32002, '找不到这条纳米 Work 对话的续聊记录。')
     } else if (opened?.invalidOption) {
       error(id, -32602, '纳米 Work 不支持所选的会话选项。')
+    } else if (opened?.activeSession || opened?.unverifiedSession) {
+      error(id, -32603, '无法确认原对话属于当前账号和工作区，或原对话已有任务在运行。')
     } else if (opened) {
-      result(id, resume ? { configOptions: opened.configOptions } : opened)
+      result(id, {
+        ...(!resume && { sessionId: opened.sessionId }),
+        configOptions: configOptions(opened.session)
+      })
     } else {
       error(id, -32602, '纳米 Work 需要一个存在的本地工作目录。')
     }
@@ -590,10 +580,26 @@ async function handleMessage(request, cli, instructions, getModels) {
 }
 
 const { values } = parseArgs({
-  options: { 'instructions-file': { type: 'string' }, version: { type: 'boolean' } }
+  options: {
+    'instructions-file': { type: 'string' },
+    'existing-session': { type: 'string' },
+    workspace: { type: 'string' },
+    version: { type: 'boolean' }
+  }
 })
 if (values.version) {
   process.stdout.write(`namiwork-acp ${version}\n`)
+} else if (values['existing-session'] !== undefined || values.workspace !== undefined) {
+  try {
+    const existing = await readNamiworkExistingSession(findCli(), values['existing-session'], {
+      cwd: values.workspace
+    })
+    process.stdout.write(`${JSON.stringify(existing)}\n`)
+  } catch (error) {
+    const code = error instanceof NamiworkExistingSessionError ? error.code : 'history_unverified'
+    process.stderr.write(`${code}\n`)
+    process.exitCode = 1
+  }
 } else {
   const cli = findCli()
   let modelCatalog

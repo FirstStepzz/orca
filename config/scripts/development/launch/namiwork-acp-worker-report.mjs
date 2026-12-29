@@ -9,7 +9,11 @@ export function namiworkWorkerTask(blocks, env) {
   if (
     env.ORCA_STRUCTURED_SESSION !== '1' ||
     !env.ORCA_AGENT_SESSION_ID ||
-    !env.ORCA_TERMINAL_HANDLE?.startsWith('structworker_') ||
+    // A pre-existing chat assigned by --terminal keeps its sealed session identity.
+    // Only newly created workers also have a handle. Both must carry the host's task metadata.
+    (env.ORCA_TERMINAL_HANDLE === undefined
+      ? !env.ORCA_AGENT_SESSION_SPAWN_TOKEN
+      : !env.ORCA_TERMINAL_HANDLE.startsWith('structworker_')) ||
     !cli ||
     !isAbsolute(cli)
   ) {
