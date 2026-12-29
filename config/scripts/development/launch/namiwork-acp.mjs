@@ -12,6 +12,7 @@ import {
 import { isPromptBlock, writePromptImages } from './namiwork-acp-images.mjs'
 import { answerNamiWorkRequest, readNamiWorkRequest } from './namiwork-acp-requests.mjs'
 import { namiworkSessionStore } from './namiwork-acp-sessions.mjs'
+import { steerNamiworkSession, supportsNamiworkSteering } from './namiwork-acp-steering.mjs'
 import {
   namiworkWorkerReportRule,
   namiworkWorkerTask,
@@ -22,7 +23,7 @@ import {
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.4.4'
+const version = '0.4.5'
 const cancelWaitMs = 6_000
 const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
@@ -245,6 +246,10 @@ function consumeCliRecord(session, turn, attempt, record) {
     ) {
       turn.nativeSessionId = payload.sessionId
       turn.runId = payload.runId
+      if (typeof payload.sessionKey === 'string' && payload.sessionKey.trim()) {
+        turn.sessionKey = payload.sessionKey
+        turn.nativeRunReady.resolve()
+      }
       if (session.nativeId !== payload.sessionId) {
         session.nativeId = payload.sessionId
         try {
@@ -370,6 +375,8 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
     cli,
     cwd: session.cwd,
     controller: new AbortController(),
+    nativeRunReady: Promise.withResolvers(),
+    steering: new Map(),
     events: createNamiworkEventTranslator((update) => sendUpdate(sessionId, update))
   }
   session.turn = turn
@@ -443,6 +450,7 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
       result(id, { stopReason: 'end_turn' })
     }
   } finally {
+    turn.nativeRunReady.resolve()
     cleanup()
     clearTimeout(turn.cancelTimer)
     session.turn = undefined
@@ -507,7 +515,7 @@ async function handleMessage(request, cli, instructions, getModels) {
     return
   }
   if (method === 'initialize') {
-    const { detected } = await getModels()
+    const [{ detected }, steering] = await Promise.all([getModels(), supportsNamiworkSteering()])
     result(id, {
       protocolVersion: 1,
       agentInfo: { name: 'namiwork', title: '纳米 Work', version },
@@ -517,8 +525,11 @@ async function handleMessage(request, cli, instructions, getModels) {
       },
       authMethods: [],
       // Orca model discovery reads this without opening a native conversation.
-      ...(detected.length > 0 ? { _meta: { namiworkModels: detected } } : {})
+      _meta: { namiworkModels: detected, ...(steering ? { steering: { supported: true } } : {}) }
     })
+  } else if (method === '_session/steering') {
+    const outcome = await steerNamiworkSession(sessions.get(params?.sessionId), params ?? {})
+    result(id, { outcome })
   } else if (method === 'session/new' || method === 'session/resume') {
     const resume = method === 'session/resume'
     const opened = await openSession(params, getModels, resume)
