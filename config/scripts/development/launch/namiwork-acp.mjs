@@ -12,11 +12,17 @@ import {
 import { isPromptBlock, writePromptImages } from './namiwork-acp-images.mjs'
 import { answerNamiWorkRequest, readNamiWorkRequest } from './namiwork-acp-requests.mjs'
 import { namiworkSessionStore } from './namiwork-acp-sessions.mjs'
+import {
+  namiworkWorkerReportRule,
+  namiworkWorkerTask,
+  sendNamiworkWorkerReport,
+  splitNamiworkWorkerReport
+} from './namiwork-acp-worker-report.mjs'
 
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.4.1'
+const version = '0.4.3'
 const cancelWaitMs = 6_000
 const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
@@ -350,12 +356,13 @@ async function finishNativeTurn(args, session, turn) {
   return attempt
 }
 
-async function runPrompt(id, sessionId, session, cli, prompt, instructions, images) {
+async function runPrompt(id, sessionId, session, cli, prompt, instructions, images, worker) {
+  const message = worker ? `${prompt}\n\n${namiworkWorkerReportRule}` : prompt
   const nativeScope = session.nativeId
     ? ['--session', session.nativeId]
     : ['--new', '--workspace', session.cwd]
   const task =
-    !session.nativeId && instructions ? `${instructions}\n\n【当前任务】\n${prompt}` : prompt
+    !session.nativeId && instructions ? `${instructions}\n\n【当前任务】\n${message}` : message
   // Replay explicit choices on --session too. A literal "default" resets a saved CLI preference.
   const options = Object.entries(session.selections).map(([key, value]) => `--${key}=${value}`)
   const { files, cleanup } = writePromptImages(images)
@@ -389,6 +396,7 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
     )
     const completed =
       !turn.cancelled && code === 0 && exitCode === 0 && turn.terminalReason === 'completed'
+    const report = completed && worker ? splitNamiworkWorkerReport(answer) : null
     turn.events.finish({ answer, completed })
     if (turn.cancelled) {
       if (!['cancelled', 'canceled', 'aborted'].includes(turn.terminalReason)) {
@@ -412,6 +420,20 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
     } else if (!answer?.trim()) {
       error(id, -32603, '纳米 Work 已结束本轮，但未返回可显示的文本。请在纳米 Work 查看任务结果。')
     } else {
+      if (
+        worker &&
+        (!report ||
+          !(await sendNamiworkWorkerReport(worker, report, {
+            cwd: turn.cwd,
+            signal: turn.controller.signal
+          })))
+      ) {
+        sendAnswer(sessionId, '\n\nOrca 未确认收到工作者回执。派发状态请以工作台显示为准。')
+      }
+      if (turn.cancelled) {
+        result(id, { stopReason: 'cancelled' })
+        return
+      }
       if (turn.resumeSaveFailed) {
         sendAnswer(
           sessionId,
@@ -544,7 +566,8 @@ async function handleMessage(request, cli, instructions, getModels) {
           cli,
           prompt,
           instructions,
-          blocks.filter((block) => block.type === 'image')
+          blocks.filter((block) => block.type === 'image'),
+          namiworkWorkerTask(blocks, process.env)
         )
       } else {
         error(id, -32602, '请提供要交给纳米 Work 的任务。')

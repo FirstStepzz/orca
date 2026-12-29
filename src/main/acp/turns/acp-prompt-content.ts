@@ -305,6 +305,17 @@ export async function acpDispatchPrompt(
       session.spec.dialect.linksFileMentions ? session.cwd : undefined,
       prependedContext ? ownMentionTexts(body.blocks, prependedContext) : undefined
     )
+    const task = body.from?.orchestration
+    if (session.spec.agent === 'namiwork' && task?.message === 'task') {
+      const text = blocks.find((block) => block.type === 'text')
+      if (text) {
+        // The adapter reports only tasks the host dispatched, even when chat text quotes a worker brief.
+        text._meta = {
+          ...text._meta,
+          'orca/workerTask': { taskId: task.taskId, dispatchId: task.dispatchId }
+        }
+      }
+    }
     return session.spec.dialect.gluesTextBlocks
       ? separatedTextBlocks(
           blocks,
