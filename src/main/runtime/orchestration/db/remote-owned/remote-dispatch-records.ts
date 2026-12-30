@@ -1,4 +1,5 @@
 import type { OrchestrationDb } from '../orchestration-db'
+import { REMOTE_WORKER_REPORT_FROM_SQL } from '../dispatch-context/dispatch-worker-result'
 import {
   REMOTE_DISPATCH_COLUMNS,
   REMOTE_DISPATCH_RECORD_COLUMNS,
@@ -33,6 +34,7 @@ export type RemoteDispatchRow = {
   updated_at: string
   asker_proven: number
   worktree_id: string | null
+  follow_up_of_dispatch_id: string | null
 } & RemoteCreatorColumns
 
 const SETTLED_WORKER_STATES = ['succeeded', 'failed', 'stopped', 'abandoned']
@@ -160,14 +162,12 @@ export function recordRemoteDispatchState(
   return writtenRow(getRemoteDispatch(db, dispatchId), `Dispatch ${dispatchId}`)
 }
 
-export function recordRemoteDispatchReport(
-  db: OrchestrationDb,
-  dispatchId: string,
-  report: string
-): void {
+export function recordRemoteDispatchReport(db: OrchestrationDb, dispatchId: string): void {
   db.db
-    .prepare(`UPDATE remote_dispatches SET last_report = ? WHERE dispatch_id = ?`)
-    .run(report, dispatchId)
+    .prepare(`UPDATE remote_dispatches AS r
+      SET last_report = (SELECT m.subject ${REMOTE_WORKER_REPORT_FROM_SQL})
+      WHERE dispatch_id = ?`)
+    .run(dispatchId)
 }
 
 /**

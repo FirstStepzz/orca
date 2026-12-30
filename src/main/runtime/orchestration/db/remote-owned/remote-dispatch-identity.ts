@@ -17,6 +17,8 @@ export type RemoteDispatchIdentity = {
   agent?: string | null
   worktreeId?: string | null
   earlierDispatchId?: string | null
+  /** Only an explicit continuation, never the creator of a helper or a send's addressed ancestor. */
+  followUpOf?: string | null
 }
 
 /** Identity only: which server runs the Dispatch, for which Task, in which workspace, and who started
@@ -64,14 +66,19 @@ export function ensureRemoteDispatchRecord(
        )
        INSERT INTO remote_dispatches (
          dispatch_id, conversation_id, run_id, environment_id, task_id, agent,
-         creator_orca_session_id, creator_pane_key, creator_handle, creator_turn_source, worktree_id
+         creator_orca_session_id, creator_pane_key, creator_handle, creator_turn_source, worktree_id,
+         follow_up_of_dispatch_id
        )
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, (SELECT session FROM chosen), (SELECT pane FROM chosen),
-         (SELECT handle FROM asker), (SELECT turn FROM asker), ?7
+         (SELECT handle FROM asker), (SELECT turn FROM asker), ?7,
+         (SELECT dispatch_id FROM remote_dispatches
+          WHERE dispatch_id = ?9 AND dispatch_id <> ?1 AND conversation_id = ?2
+            AND NOT EXISTS (SELECT 1 FROM remote_dispatches WHERE follow_up_of_dispatch_id = ?9))
        WHERE true
        ON CONFLICT(dispatch_id) DO UPDATE SET
          agent = COALESCE(remote_dispatches.agent, excluded.agent),
          worktree_id = COALESCE(remote_dispatches.worktree_id, excluded.worktree_id),
+         follow_up_of_dispatch_id = COALESCE(remote_dispatches.follow_up_of_dispatch_id, excluded.follow_up_of_dispatch_id),
          creator_orca_session_id = CASE
            WHEN remote_dispatches.creator_orca_session_id IS NULL
              AND remote_dispatches.creator_pane_key IS NULL
@@ -93,7 +100,8 @@ export function ensureRemoteDispatchRecord(
       identity.taskId,
       identity.agent ?? null,
       identity.worktreeId ?? null,
-      identity.earlierDispatchId ?? null
+      identity.followUpOf ?? identity.earlierDispatchId ?? null,
+      identity.followUpOf ?? null
     )
   return writtenRow(getRemoteDispatch(db, identity.dispatchId), `Dispatch ${identity.dispatchId}`)
 }

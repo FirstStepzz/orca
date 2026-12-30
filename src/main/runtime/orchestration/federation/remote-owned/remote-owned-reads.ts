@@ -1,5 +1,6 @@
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import { exposeUtcTimestamp } from '../../db/utc-timestamp'
+import { orchestrationReader } from '../../db/reader-worker/orchestration-reader-client'
 import {
   countRemoteDispatches,
   listRemoteDispatches,
@@ -60,7 +61,13 @@ export async function remoteServerName(
  */
 export async function remoteWorkerShow(runtime: ReadsRuntime, record: RemoteDispatchRow) {
   const progress = remoteDispatchProgress(record)
-  const link = getRemoteRunLink(runtime.getOrchestrationDb(), record.conversation_id)
+  const db = runtime.getOrchestrationDb()
+  const link = getRemoteRunLink(db, record.conversation_id)
+  // The same latest successor as the item, even when the caller named an older ancestor.
+  const latest = await orchestrationReader()
+    .read(db, 'serverOwnedWorkerRows', { dispatchIds: [record.dispatch_id] })
+    .then((rows) => rows[0]?.dispatch_id)
+    .catch(() => undefined)
   const server = await remoteWorkerServer(
     record,
     link?.state,
@@ -84,7 +91,8 @@ export async function remoteWorkerShow(runtime: ReadsRuntime, record: RemoteDisp
       lastFailure: record.last_failure,
       progressNote: progress?.note ?? null,
       progressUpdatedAt: exposeUtcTimestamp(progress?.updatedAt ?? null),
-      followUpOf: null
+      followUpOf: record.follow_up_of_dispatch_id,
+      ...(latest ? { followedBy: latest === record.dispatch_id ? null : latest } : {})
     },
     worker: {
       dispatchId: record.dispatch_id,

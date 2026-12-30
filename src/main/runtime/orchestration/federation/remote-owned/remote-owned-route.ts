@@ -320,7 +320,11 @@ function seedNamedDispatches(db: OrchestrationDb, subject: RemoteSubject, answer
     const open = getOpenRemoteRunLink(db, subject.link.conversation_id)
     const isNew = open !== undefined && !getRemoteDispatch(db, dispatchId)
     if (open) {
-      adoptRemoteAttempt(db, open, { ...seen, earlierDispatchId: subject.dispatchId })
+      adoptRemoteAttempt(db, open, {
+        ...seen,
+        followUpOf: stringField(named, 'followUpOf'),
+        earlierDispatchId: subject.dispatchId
+      })
     }
     return isNew
   })

@@ -180,9 +180,6 @@ function importWorkerMail(
 ): ImportedRemoteOwnedMail | undefined {
   if (mail.dispatchId && mail.taskId) {
     adoptRemoteAttempt(db, link, { taskId: mail.taskId, dispatchId: mail.dispatchId })
-    if (mail.message.type === 'worker_done') {
-      recordRemoteDispatchReport(db, mail.dispatchId, mail.message.subject)
-    }
     if (mail.message.type === 'question') {
       db.db
         .prepare(
@@ -223,6 +220,9 @@ function importWorkerMail(
   if (mail.dispatchId && mail.taskId) {
     // After the insert, so its peer-Run queue trigger never carries a server's Dispatch onward.
     recordMessageSenderDispatch(db, mail.id, mail.dispatchId)
+    if (mail.message.type === 'worker_done') {
+      recordRemoteDispatchReport(db, mail.dispatchId)
+    }
   }
   if (mail.message.type === 'question') {
     // No one coordinates the Run here now, or its chat was deleted: its worker there is told at once.
@@ -247,7 +247,8 @@ function importWorkerState(
     dispatchId: dispatch.id,
     agent: dispatch.agent,
     worktreeId: dispatch.worktreeId,
-    earlierDispatchId: dispatch.followUpOf ?? dispatch.creatorDispatchId
+    followUpOf: dispatch.followUpOf,
+    earlierDispatchId: dispatch.creatorDispatchId
   })
   // The server's Dispatch and worker never leave a terminal state, so an item behind one already
   // recorded (as a failed start's answer records it) is older, Task and all: it changes nothing.

@@ -65,6 +65,7 @@ export function createTables(db: Database.Database): void {
     ['remote_dispatches', 'creator_handle'],
     ['remote_dispatches', 'creator_turn_source'],
     ['remote_dispatches', 'worktree_id'],
+    ['remote_dispatches', 'follow_up_of_dispatch_id'],
     ['remote_dispatches', 'progress_note'],
     ['remote_dispatches', 'progress_updated_at']
   ] as const) {
@@ -82,6 +83,8 @@ export function createTables(db: Database.Database): void {
   }
   // After the columns exist: a chat's tree finds its remote Dispatches as it finds its local ones.
   db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_dispatches_follow_up
+      ON remote_dispatches(follow_up_of_dispatch_id) WHERE follow_up_of_dispatch_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_remote_dispatches_creator_session
       ON remote_dispatches(creator_orca_session_id);
     CREATE INDEX IF NOT EXISTS idx_remote_dispatches_creator_pane

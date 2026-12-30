@@ -101,7 +101,7 @@ export async function readServerOwnedWorkers(
     'serverOwnedWorkerRows',
     { dispatchIds: unique }
   )
-  const byId = new Map(rows.map((row) => [row.dispatch_id, row]))
+  const byId = new Map(rows.map((row) => [row.requested_id, row]))
   const hostNames = new Map<string, Promise<string | null>>()
   for (const id of unique) {
     const row = byId.get(id)

@@ -20,7 +20,11 @@ import {
 import { CURRENT_WORKER_TERMINAL_RESOURCE_ORDER_SQL } from '../worker-terminal/worker-terminal-resource-selection'
 import type { WorkerLineage } from './worker-follow-up-lineage'
 import { resolveWorkerLineageFacts } from './worker-follow-up-plan'
-import { DISPATCH_WORKER_RESULT_SQL, ownsTurnFailure } from './dispatch-worker-result'
+import {
+  DISPATCH_WORKER_RESULT_SQL,
+  REMOTE_WORKER_REPORT_FROM_SQL,
+  ownsTurnFailure
+} from './dispatch-worker-result'
 import { buildOrchestrationTaskDisplayMetadata } from '../../../../../shared/orchestration/orchestration-task-display'
 import { workerResultSummary } from '../../../../../shared/orchestration-session-workers'
 
@@ -89,9 +93,19 @@ const CURRENT_RESOURCES_BY_HANDLE_SQL = `SELECT ${selectColumns(
      ${CURRENT_WORKER_TERMINAL_RESOURCE_ORDER_SQL}
   )`
 
-const DISPATCH_RESULTS_BY_ID_SQL = `SELECT d.id, ${DISPATCH_WORKER_RESULT_SQL} AS result
+// Paired workers return their report by mail. Its imported sender provenance binds it to
+// this exact Dispatch and Task, even when the coordinator has no copy of the Task.
+const DISPATCH_RESULTS_BY_ID_SQL = `WITH requested(id) AS (SELECT value FROM json_each(?))
+  SELECT d.id, ${DISPATCH_WORKER_RESULT_SQL} AS result
   FROM dispatch_contexts d LEFT JOIN tasks t ON t.id = d.task_id
-  WHERE d.id IN (SELECT value FROM json_each(?))`
+  WHERE d.id IN requested
+    AND NOT EXISTS (SELECT 1 FROM federated_dispatches f WHERE f.dispatch_id = d.id)
+  UNION ALL
+  SELECT r.dispatch_id, (
+    SELECT json_object('subject', m.subject, 'body', m.body) ${REMOTE_WORKER_REPORT_FROM_SQL}
+  ) FROM remote_dispatches r
+  WHERE r.dispatch_id IN requested AND r.last_report IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM dispatch_contexts d WHERE d.id = r.dispatch_id)`
 
 /**
  * Batch-resolves worker lineages for many Dispatches using a recursive CTE for follow-up chains

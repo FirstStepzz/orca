@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrchestrationDb } from '../../runtime/orchestration/db/orchestration-db'
+import { getRemoteDispatch } from '../../runtime/orchestration/db/remote-owned/remote-dispatch-records'
+import { remoteWorkerShow } from '../../runtime/orchestration/federation/remote-owned/remote-owned-reads'
+import { importRemoteOwnedItem } from '../../runtime/orchestration/db/remote-owned/remote-owned-import'
+import {
+  openRemoteRunLink,
+  remoteServerPin
+} from '../../runtime/orchestration/db/remote-owned/remote-run-links'
 import { orchestrationReader } from '../../runtime/orchestration/db/reader-worker/orchestration-reader-client'
 import type { BotItemLinkView } from '../../../shared/bots/items/bot-items'
 import type { BotWorkRuntime } from '../work/bot-work-runtime'
@@ -135,6 +142,109 @@ describe('item worker links', () => {
     }
     return view
   }
+
+  it('keeps a paired follow-up with no local Task on its original item, including its own report', async () => {
+    const server = {
+      environmentId: 'mini',
+      name: 'Mini',
+      peerFingerprint: 'fp',
+      pairingRevision: 1
+    }
+    const run = db.runs.createRun({
+      objective: 'check',
+      coordinatorHandle: 'term_coord',
+      coordinatorPaneKey: null
+    })
+    const link = openRemoteRunLink(db, run.id, server)
+    const first = db.tasks.createTask({ runId: run.id, spec: 'Check tree' })
+    let sequence = 0
+    function pull(kind: string, fields: object) {
+      const id = `msg_${++sequence}`
+      importRemoteOwnedItem(db, remoteServerPin(server), {
+        conversationId: link.conversation_id,
+        sequence,
+        messageId: id,
+        kind,
+        payload: JSON.stringify({ v: 1, id, homeRunId: run.id, peerRunId: 'peer', ...fields })
+      })
+    }
+    function state(id: string, taskId: string, followUpOf: string | null, done: boolean) {
+      const status = done ? 'completed' : 'dispatched'
+      pull('worker_state', {
+        dispatch: {
+          id,
+          taskId,
+          followUpOf,
+          status,
+          workerState: done ? 'succeeded' : 'ready',
+          agent: 'namiwork',
+          lastFailure: null
+        },
+        task: { status, result: null },
+        correctedUnobservedPrompt: false,
+        removed: null
+      })
+    }
+    const join = newJoin()
+    state('a', first.id, null, true)
+    state('b', 'peer-task', 'a', false)
+    expect(await itemLink('a', join)).toMatchObject({
+      latest: 'b',
+      state: 'working',
+      hostEnvironmentId: 'mini',
+      report: null
+    })
+    state('b', 'peer-task', 'a', true)
+    state('c', 'next-task', 'b', true)
+    function report(subject: string, payload: string) {
+      pull('worker_mail', {
+        dispatchId: 'c',
+        taskId: 'next-task',
+        message: {
+          from: 'term_worker',
+          type: 'worker_done',
+          subject,
+          body: 'tree 1234',
+          payload,
+          priority: 'normal',
+          threadId: null
+        }
+      })
+    }
+    const accepted = { dispatchId: 'c', taskId: 'next-task', outcome: 'succeeded' }
+    report('Wrong task', JSON.stringify({ ...accepted, taskId: 'peer-task' }))
+    report('Broken', '{')
+    report('Checked', JSON.stringify(accepted))
+    report(
+      'Rejected',
+      JSON.stringify({
+        ...accepted,
+        _orcaLifecycleRejection: { code: 'stale_dispatch', reason: 'late' }
+      })
+    )
+    const show = (id: string) =>
+      remoteWorkerShow(
+        {
+          getOrchestrationDb: () => db,
+          resolveOrchestrationWorkerServer: async () => server,
+          getPeerServerAnswerStatus: () => undefined
+        },
+        getRemoteDispatch(db, id)!
+      )
+    expect((await show('a')).dispatch.followedBy).toBe('c')
+    expect((await show('c')).dispatch.followUpOf).toBe('b')
+    expect(await itemLink('a', join)).toMatchObject({
+      latest: 'c',
+      state: 'completed',
+      report: { subject: 'Checked', body: 'tree 1234' }
+    })
+    expect(await itemLink('c', join)).toMatchObject({
+      latest: null,
+      state: 'completed',
+      host: 'Mini'
+    })
+    expect((await show('c')).lastReport).toBe('Checked')
+  })
 
   async function itemLinkKept(dispatchId: string, join: BotItemLinkJoin) {
     const link = await itemLink(dispatchId, join)

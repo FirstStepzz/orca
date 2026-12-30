@@ -43,6 +43,23 @@ export function sharedTaskResultSql(column: string): string {
   return `CASE WHEN ${ownsTurnFailureSql(column)} THEN NULL ELSE ${column} END`
 }
 
+// A refusal keeps the worker_done type for auditing. Only the first matching report
+// belongs to this attempt, never a late resend from the same terminal.
+export const REMOTE_WORKER_REPORT_FROM_SQL = `FROM message_dispatch_provenance p
+  JOIN messages m ON m.id = p.message_id
+  WHERE p.dispatch_id = r.dispatch_id AND p.task_id = r.task_id
+    AND m.run_id = r.run_id AND m.to_handle = 'run:' || r.run_id
+    AND m.type = 'worker_done' AND m.delivery_contract <> 'audit_only'
+    AND CASE WHEN json_valid(m.payload) THEN
+      json_type(m.payload, '$._orcaLifecycleRejection') IS NULL
+      AND json_extract(m.payload, '$.dispatchId') = r.dispatch_id
+      AND json_extract(m.payload, '$.taskId') = r.task_id
+      AND json_extract(m.payload, '$.outcome') IN ('succeeded', 'failed')
+      AND (r.status IN ('pending', 'dispatched') OR
+        json_extract(m.payload, '$.outcome') = CASE WHEN r.status = 'completed' THEN 'succeeded' ELSE 'failed' END)
+    END
+  ORDER BY m.sequence LIMIT 1`
+
 export const DISPATCH_WORKER_RESULT_SQL = `COALESCE(
   ${sharedTaskResultSql('t.result')},
   CASE WHEN ${ownsTurnFailureSql('d.last_failure')} THEN d.last_failure END)`
