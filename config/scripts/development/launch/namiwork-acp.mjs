@@ -27,7 +27,7 @@ import {
 // Electron's Node mode is only for this adapter. Let the native CLI start its own processes normally.
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const version = '0.4.7'
+const version = '0.4.8'
 const cancelWaitMs = 6_000
 const modelProbeTimeoutMs = 5_000
 const sessions = new Map()
@@ -365,16 +365,13 @@ async function finishNativeTurn(args, session, turn) {
   return attempt
 }
 
-async function runPrompt(id, sessionId, session, cli, prompt, instructions, images, worker) {
-  const message = worker ? `${prompt}\n\n${namiworkWorkerReportRule}` : prompt
+async function runPrompt(id, sessionId, session, cli, prompt, instructions, blocks) {
   const nativeScope = session.nativeId
     ? [session.adopted ? '--resume' : '--session', session.nativeId]
     : ['--new', '--workspace', session.cwd]
-  const task =
-    !session.nativeId && instructions ? `${instructions}\n\n【当前任务】\n${message}` : message
   // Replay explicit choices on --session too. A literal "default" resets a saved CLI preference.
   const options = Object.entries(session.selections).map(([key, value]) => `--${key}=${value}`)
-  const { files, cleanup } = writePromptImages(images)
+  const { files, cleanup } = writePromptImages(blocks.filter((block) => block.type === 'image'))
   const turn = {
     cli,
     cwd: session.cwd,
@@ -385,6 +382,14 @@ async function runPrompt(id, sessionId, session, cli, prompt, instructions, imag
   }
   session.turn = turn
   try {
+    const worker = await namiworkWorkerTask(blocks, process.env, turn.controller.signal)
+    if (turn.cancelled) {
+      result(id, { stopReason: 'cancelled' })
+      return
+    }
+    const message = worker ? `${prompt}\n\n${namiworkWorkerReportRule}` : prompt
+    const task =
+      !session.nativeId && instructions ? `${instructions}\n\n【当前任务】\n${message}` : message
     if (session.adopted) {
       // The original Core may have switched accounts or started a turn outside Orca.
       const verified = await readNamiworkExistingSession(cli, session.nativeId, {
@@ -560,16 +565,7 @@ async function handleMessage(request, cli, instructions, getModels) {
         .map((block) => block.text)
         .join('\n\n')
       if (prompt.trim()) {
-        await runPrompt(
-          id,
-          sessionId,
-          session,
-          cli,
-          prompt,
-          instructions,
-          blocks.filter((block) => block.type === 'image'),
-          namiworkWorkerTask(blocks, process.env)
-        )
+        await runPrompt(id, sessionId, session, cli, prompt, instructions, blocks)
       } else {
         error(id, -32602, '请提供要交给纳米 Work 的任务。')
       }

@@ -1,10 +1,60 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
+import { promisify } from 'node:util'
 
 export const namiworkWorkerReportRule = `### 纳米 Work 的 Orca 回执
 纳米 Work 的工具进程无法直接发送上面的 Orca CLI 回执。结束时请在最终答复中写清做了什么、验证结果和遗留问题。请在最后单独一行写 ORCA_WORKER_OUTCOME: succeeded（完成了任务）或 ORCA_WORKER_OUTCOME: failed（未能完成任务）。不要把这一行放在代码块里。Orca 会收到最终答复和你明确标记的结果。仍在执行或等待审批时不要标记完成。`
 
-export function namiworkWorkerTask(blocks, env) {
+const runCli = promisify(execFile)
+
+// A managed server can stay on the previous protocol while other chats hold it open.
+// Its text is only a lookup key. Verify the entire brief and live owner with that host.
+async function verifiedLegacyTask(prompt, env, signal) {
+  if (
+    !env.ORCA_TERMINAL_HANDLE?.startsWith('structworker_') ||
+    !prompt?.startsWith(
+      'You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\n'
+    )
+  ) {
+    return null
+  }
+  const match = /--task-id (task_[\da-f]{12}) --dispatch-id (ctx_[\da-f]{12})\b/.exec(prompt)
+  if (!match) {
+    return null
+  }
+  const [, taskId, dispatchId] = match
+  const cli = env.ORCA_CLI_COMMAND
+  async function read(command) {
+    const { stdout } = await runCli(
+      cli,
+      ['orchestration', command, '--dispatch', dispatchId, '--json', '--full'],
+      { timeout: 8000, signal }
+    )
+    const reply = JSON.parse(stdout)
+    return reply.ok ? reply.result : null
+  }
+  try {
+    const [brief, state] = await Promise.all([read('brief'), read('worker-show')])
+    const dispatch = state?.dispatch
+    return brief?.preamble === prompt &&
+      brief.dispatchId === dispatchId &&
+      brief.taskId === taskId &&
+      dispatch?.id === dispatchId &&
+      dispatch.taskId === taskId &&
+      // The first prompt may arrive before readiness settles. Orca accepts this starting state.
+      (dispatch.status === 'dispatched' ||
+        (dispatch.status === 'pending' && state.worker?.state === 'starting')) &&
+      dispatch.capabilityRevokedAt === null &&
+      dispatch.assigneeHandle === env.ORCA_TERMINAL_HANDLE &&
+      dispatch.processIncarnation === `structured:${env.ORCA_AGENT_SESSION_ID}`
+      ? { cli, taskId, dispatchId }
+      : null
+  } catch {
+    return null
+  }
+}
+
+export async function namiworkWorkerTask(blocks, env, signal) {
   const cli = env.ORCA_CLI_COMMAND
   if (
     env.ORCA_STRUCTURED_SESSION !== '1' ||
@@ -19,10 +69,15 @@ export function namiworkWorkerTask(blocks, env) {
   ) {
     return null
   }
-  const { taskId, dispatchId } =
-    blocks.find((block) => block.type === 'text' && block._meta?.['orca/workerTask'])?._meta[
-      'orca/workerTask'
-    ] ?? {}
+  const tagged = blocks.find(
+    (block) => block.type === 'text' && Object.hasOwn(block._meta ?? {}, 'orca/workerTask')
+  )
+  if (!tagged) {
+    return blocks.length === 1 && blocks[0].type === 'text'
+      ? verifiedLegacyTask(blocks[0].text, env, signal)
+      : null
+  }
+  const { taskId, dispatchId } = tagged._meta['orca/workerTask'] ?? {}
   if (
     typeof taskId !== 'string' ||
     !/^task_[\da-f]{12}$/.test(taskId) ||
