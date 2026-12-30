@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { structuredAgentSessionCreateParams } from '#shared/agent-session/lifecycle/operations/structured-agent-session-create'
 import type {
   AgentSessionAttachResult,
@@ -19,10 +20,19 @@ import { getRequiredWorktreeSelector } from '../workspace-selection/workspace-se
 export const AGENT_IMPORT_HANDLERS: Record<string, CommandHandler> = {
   'agent import': async ({ flags, client, cwd, json }) => {
     const agent = getRequiredStringFlag(flags, 'agent')
-    if (agent !== 'namiwork') {
-      throw new RuntimeClientError('invalid_argument', 'agent import currently supports namiwork.')
+    if (agent !== 'namiwork' && agent !== 'codex') {
+      throw new RuntimeClientError('invalid_argument', 'agent import supports namiwork and codex.')
     }
+    const name = agent === 'codex' ? 'Codex' : 'Nami Work'
     const nativeSessionId = getRequiredStringFlag(flags, 'native-session')
+    // Nami Work also accepts GUIDs without RFC version and variant bits.
+    const idSchema = agent === 'codex' ? z.uuid() : z.guid()
+    if (!idSchema.safeParse(nativeSessionId).success) {
+      throw new RuntimeClientError(
+        'invalid_argument',
+        `Expected a ${name} UUID for --native-session.`
+      )
+    }
     const worktree = await getRequiredWorktreeSelector(flags, 'worktree', cwd, client)
     const sessionId = createOrcaSessionId(randomUUID)
     const response = await client
@@ -56,14 +66,14 @@ export const AGENT_IMPORT_HANDLERS: Record<string, CommandHandler> = {
         if (existing && isOrcaSessionId(existing)) {
           throw new RuntimeClientError(
             refusal.code,
-            `Nami Work conversation is already open as ${formatOrcaSessionAddress(existing)}.`
+            `${name} conversation is already open as ${formatOrcaSessionAddress(existing)}.`
           )
         }
       }
       if (refusal.code === 'agent_session_identity_required') {
         throw new RuntimeClientError(
           refusal.code,
-          'Unable to verify the saved Nami Work conversation. Select its original workspace on the same host, and wait for any active turn to finish.'
+          `Unable to verify the saved ${name} conversation. Select its original workspace on the same host, and wait for any active turn to finish.`
         )
       }
       throw new RuntimeClientError(refusal.code, refusal.message)
@@ -76,7 +86,7 @@ export const AGENT_IMPORT_HANDLERS: Record<string, CommandHandler> = {
     printResult(
       { ...response, result: summary },
       json,
-      () => `Imported Nami Work conversation as ${formatOrcaSessionAddress(sessionId)}.`
+      () => `Imported ${name} conversation as ${formatOrcaSessionAddress(sessionId)}.`
     )
   }
 }

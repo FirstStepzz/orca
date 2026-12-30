@@ -4,17 +4,18 @@ import { CLI_GLOBAL_FLAGS as GLOBAL_FLAGS } from '../../shared/cli/cli-argument-
 export const AGENT_CONVERSATION_COMMAND_SPECS: CommandSpec[] = [
   {
     path: ['agent', 'import'],
-    summary: 'Open a saved Nami Work conversation in Orca',
+    summary: 'Open a saved Codex or Nami Work conversation in Orca',
     rootHelp: { section: 'Agents' },
     usage:
-      'orca agent import --agent namiwork --native-session <id> --worktree <selector> [--json]',
+      'orca agent import --agent <codex|namiwork> --native-session <uuid> --worktree <selector> [--json]',
     allowedFlags: [...GLOBAL_FLAGS, 'agent', 'native-session', 'worktree'],
     notes: [
-      'Use the session id from namiwork sessions list on the machine where the conversation ran. Use --environment to target a paired host.',
-      'Select the original workspace. Orca verifies the native conversation and imports its visible history. Continue from the existing Nami Work thread using the new Orca chat.',
+      'Use the Codex thread ID or the session ID from namiwork sessions list on the machine where the conversation ran. Use --environment to target a paired host.',
+      'Wait for the original session to become idle and select its original workspace. Orca verifies the native conversation and imports its visible history. Continue the existing thread in the new Orca chat.',
       'If the response is lost, look for the returned Orca session id on the same host before making another request.'
     ],
     examples: [
+      'orca agent import --agent codex --native-session <uuid> --worktree path:<absolute-path> --json',
       'orca agent import --agent namiwork --native-session <id> --worktree id:<worktreeId> --json'
     ]
   },
