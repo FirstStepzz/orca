@@ -90,7 +90,9 @@ export async function namiworkWorkerTask(blocks, env, signal) {
 }
 
 function isNamiworkFileCard(line) {
-  const card = /^!?\[[^\]]*\]\((https:\/\/ns\.chat\.360\.cn\/[^\s<>[\]]+)\)$/.exec(line)
+  // Native delivery and automatic collection can use different file hosts.
+  const card =
+    /^!?\[[^\]]*\]\((https:\/\/(?:ns\.chat\.360\.cn|work\.n\.cn\/pcdn)\/[^\s<>[\]]+)\)$/.exec(line)
   if (!card) {
     return false
   }
