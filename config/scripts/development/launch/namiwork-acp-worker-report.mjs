@@ -34,12 +34,27 @@ export function namiworkWorkerTask(blocks, env) {
   return { cli, taskId, dispatchId }
 }
 
+function isNamiworkFileCard(line) {
+  const card = /^!?\[[^\]]*\]\((https:\/\/ns\.chat\.360\.cn\/[^\s<>[\]]+)\)$/.exec(line)
+  if (!card) {
+    return false
+  }
+  const params = new URL(card[1]).searchParams
+  return params.get('nm_card') === 'true' && Boolean(params.get('nm_name'))
+}
+
 export function splitNamiworkWorkerReport(answer) {
-  const match = /(?:^|\n)ORCA_WORKER_OUTCOME: (succeeded|failed)\s*$/.exec(answer ?? '')
+  // agentCollect appends file cards after the assistant's final line. No other prose may follow it.
+  const lines = (answer ?? '').trimEnd().split(/\r?\n/)
+  let end = lines.length - 1
+  while (end >= 0 && (!lines[end].trim() || isNamiworkFileCard(lines[end].trim()))) {
+    end--
+  }
+  const match = /^ORCA_WORKER_OUTCOME: (succeeded|failed)[ \t]*$/.exec(lines[end] ?? '')
   if (!match) {
     return null
   }
-  const reportText = answer.slice(0, match.index)
+  const reportText = lines.slice(0, end).join('\n')
   let fence
   for (const line of reportText.split('\n')) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
@@ -49,8 +64,14 @@ export function splitNamiworkWorkerReport(answer) {
       fence = undefined
     }
   }
-  const body = reportText.trim()
-  return body && !fence ? { body, outcome: match[1] } : null
+  if (fence || !reportText.trim()) {
+    return null
+  }
+  const cards = lines
+    .slice(end + 1)
+    .join('\n')
+    .trim()
+  return { body: [reportText.trim(), cards].filter(Boolean).join('\n\n'), outcome: match[1] }
 }
 
 export function sendNamiworkWorkerReport(worker, report, { cwd, signal }) {
